@@ -1860,6 +1860,7 @@
                         <td class="px-6 py-4 text-sm text-ops-gray">
                           <div><i class="far fa-calendar mr-1"></i> ${new Date(row.date).toLocaleDateString()}</div>
                           <div class="text-xs mt-1"><span class="bg-gray-100 px-1 rounded">${escapeHtml(row.period)}</span></div>
+                          ${requestNoteHtml(row.notes)}
                         </td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm font-bold text-ops-blue">+${escapeHtml(row.hours)}</td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm flex gap-2" onclick="event.stopPropagation()">
@@ -1976,7 +1977,7 @@
                           <div class="text-sm font-bold text-ops-blue-dark">${escapeHtml(displayName(row.name))}</div>
                           <div class="text-xs text-ops-gray">${escapeHtml(row.email)}</div>
                         </td>
-                        <td class="px-6 py-4 text-sm text-ops-gray-dark">${new Date(row.date).toLocaleDateString()}</td>
+                        <td class="px-6 py-4 text-sm text-ops-gray-dark">${new Date(row.date).toLocaleDateString()}${requestNoteHtml(row.notes)}</td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-ops-red font-bold">-${escapeHtml(row.used)}</td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm flex gap-2" onclick="event.stopPropagation()">
                            <button onclick="openEditUsedModal(${row.rowIndex})" class="text-ops-gray-dark bg-white border border-gray-300 hover:bg-gray-50 px-3 py-2 rounded shadow-sm text-xs font-bold uppercase tracking-wide transition transform active:scale-95" title="Edit">
@@ -4367,6 +4368,11 @@
                   </div>
                </div>
 
+               <div class="mb-6">
+                 <label for="earn-notes" class="block text-xs font-bold text-ops-gray uppercase tracking-wider mb-2">Notes (Optional)</label>
+                 <textarea id="earn-notes" rows="2" maxlength="500" placeholder="Anything to remember about this coverage" class="block w-full rounded border-gray-300 p-2 border focus:ring-ops-blue focus:border-ops-blue"></textarea>
+               </div>
+
                <div class="flex gap-3">
                  <button type="button" onclick="addToQueue('earn')" class="flex-1 bg-white border-2 border-ops-blue text-ops-blue font-bold py-3 px-4 rounded shadow-sm hover:bg-blue-50 transition uppercase tracking-wide">
                    <i class="fas fa-plus mr-2"></i> Add Another
@@ -4403,8 +4409,8 @@
                </div>
 
                <div class="mb-6">
-                 <label class="block text-xs font-bold text-ops-gray uppercase tracking-wider mb-2">Notes (Optional)</label>
-                 <textarea id="use-notes" rows="2" placeholder="Admin notes..." class="block w-full rounded border-gray-300 p-2 border focus:ring-ops-red focus:border-ops-red"></textarea>
+                 <label for="use-notes" class="block text-xs font-bold text-ops-gray uppercase tracking-wider mb-2">Notes (Optional)</label>
+                 <textarea id="use-notes" rows="2" maxlength="500" placeholder="Anything to remember about this request" class="block w-full rounded border-gray-300 p-2 border focus:ring-ops-red focus:border-ops-red"></textarea>
                </div>
 
                <div class="flex gap-3">
@@ -4469,10 +4475,11 @@
 
         const durationVal = document.querySelector('input[name="earn-duration"]:checked').value;
         const period = document.getElementById('earn-period').value;
+        const earnNotes = document.getElementById('earn-notes').value.trim();
 
         STATE.requestQueue.push({
           type: 'earned',
-          summary: `<strong class="text-ops-blue">Earned</strong>: ${escapeHtml(displayName(teacherName))} (Sub: ${escapeHtml(displayCoveredName(subName))}) - ${escapeHtml(date)}`,
+          summary: `<strong class="text-ops-blue">Earned</strong>: ${escapeHtml(displayName(teacherName))} (Sub: ${escapeHtml(displayCoveredName(subName))}) - ${escapeHtml(date)}${queueNoteHtml(earnNotes)}`,
           payload: {
             email: email,
             subbedForType: subType,
@@ -4480,7 +4487,8 @@
             date: date,
             period: period,
             amountType: durationVal == "1" ? "Full Period" : "Half Period",
-            amountDecimal: parseFloat(durationVal)
+            amountDecimal: parseFloat(durationVal),
+            notes: earnNotes
           }
         });
         
@@ -4488,6 +4496,7 @@
         teacherSelect.value = "";
         document.getElementById('earn-sub-staff-select').value = "";
         document.getElementById('earn-sub-manual-input').value = "";
+        document.getElementById('earn-notes').value = "";
 
       } else {
         // USE
@@ -4499,13 +4508,13 @@
         
         const date = document.getElementById('use-date').value;
         const amount = document.getElementById('use-amount').value;
-        const notes = document.getElementById('use-notes').value;
+        const notes = document.getElementById('use-notes').value.trim();
         
         if (!date || !amount) { showToast("Fill all fields.", "error"); return false; }
 
         STATE.requestQueue.push({
           type: 'used',
-          summary: `<strong class="text-ops-red">Used</strong>: ${escapeHtml(displayName(name))} (${escapeHtml(amount)} hrs) - ${escapeHtml(date)}`,
+          summary: `<strong class="text-ops-red">Used</strong>: ${escapeHtml(displayName(name))} (${escapeHtml(amount)} hrs) - ${escapeHtml(date)}${queueNoteHtml(notes)}`,
           payload: {
             email: email,
             name: name,
@@ -4564,6 +4573,16 @@
           </div>
         `).join('');
       }
+    }
+
+    // A request's note under its summary in the Submission Queue.
+    function queueNoteHtml(note) {
+      return note ? `<div class="text-gray-500 italic mt-0.5 whitespace-normal break-words"><i class="far fa-sticky-note mr-1"></i>${escapeHtml(note)}</div>` : '';
+    }
+
+    // A request's note in a table cell (pending queues, staff history).
+    function requestNoteHtml(note) {
+      return note ? `<div class="text-xs text-ops-gray italic mt-1 whitespace-normal break-words max-w-xs" title="Note"><i class="far fa-sticky-note mr-1"></i>${escapeHtml(note)}</div>` : '';
     }
 
     function removeFromQueue(index) {
@@ -4804,7 +4823,7 @@
                 <tr class="${rowClass} text-xs">
                     <td class="px-3 py-2 font-medium text-ops-gray-dark">${new Date(h.date).toLocaleDateString()}</td>
                     <td class="px-3 py-2">${statusBadge}</td>
-                    <td class="px-3 py-2">${detailsHtml}${bldgChip}</td>
+                    <td class="px-3 py-2">${detailsHtml}${bldgChip}${requestNoteHtml(h.notes)}</td>
                     <td class="px-3 py-2 text-center font-bold ${amountClass}">${amountSign}${Number(h.amount).toFixed(1)}</td>
                     ${isAdmin && !isEmbedded ? `<td class="px-3 py-2 whitespace-nowrap">${actionsHtml}</td>` : ''}
                 </tr>
@@ -5186,6 +5205,10 @@
               </label>
             </div>
           </div>
+          <div class="mb-6">
+            <label class="block text-xs font-bold text-ops-gray uppercase tracking-wider mb-2">Notes (Optional)</label>
+            <textarea name="notes" rows="2" maxlength="500" class="block w-full rounded border-gray-300 p-2 border focus:ring-ops-blue focus:border-ops-blue">${escapeHtml(row.notes || '')}</textarea>
+          </div>
           <button type="submit" class="w-full bg-ops-blue text-white font-bold py-3 px-4 rounded shadow hover:bg-ops-blue-dark transition uppercase tracking-wide">
             Save Changes
           </button>
@@ -5204,7 +5227,8 @@
         date: form.date.value,
         period: form.period.value,
         amountDecimal: parseFloat(durationVal),
-        amountType: durationVal == "1" ? "Full Period" : "Half Period"
+        amountType: durationVal == "1" ? "Full Period" : "Half Period",
+        notes: form.notes.value.trim()
       };
 
       showLoading(true);
@@ -5235,6 +5259,10 @@
             <label class="block text-xs font-bold text-ops-gray uppercase tracking-wider mb-2">Hours Used</label>
             <input type="number" name="amount" step="0.5" min="0.5" value="${escapeHtml(row.used)}" required class="block w-full rounded border-gray-300 p-2 border">
           </div>
+          <div class="mb-6">
+            <label class="block text-xs font-bold text-ops-gray uppercase tracking-wider mb-2">Notes (Optional)</label>
+            <textarea name="notes" rows="2" maxlength="500" class="block w-full rounded border-gray-300 p-2 border focus:ring-ops-red focus:border-ops-red">${escapeHtml(row.notes || '')}</textarea>
+          </div>
           <button type="submit" class="w-full bg-ops-red text-white font-bold py-3 px-4 rounded shadow hover:bg-ops-red-dark transition uppercase tracking-wide">
             Save Changes
           </button>
@@ -5249,7 +5277,8 @@
       
       const payload = {
         date: form.date.value,
-        amount: parseFloat(form.amount.value)
+        amount: parseFloat(form.amount.value),
+        notes: form.notes.value.trim()
       };
 
       showLoading(true);

@@ -111,6 +111,8 @@ The application relies on four key sheets within the bound Google Spreadsheet:
 2. **TST Approvals (New)** - Pending and processed earned requests
    - Columns: Email (A), Name (B), SubbedFor (C), Date (E), Period (F), TimeType (G), Hours (H), Approved (I), ApprovedTS (J), Denied (K), DeniedTS (L), DenialReason (M)
    - Filtering logic: Pending = NOT Approved AND NOT Denied
+   - **Notes** is an optional column found by its header ("Notes"), not a fixed letter: `ensureApprovalsNotesCol_` adds it after the last used column (O on a standard sheet) the first time anyone saves a note, so a sheet that never gets one is unchanged. Usage keeps its note in its own column G. Notes are typed by admins (Add TST Requests, the Edit modals), capped at 500 characters (`cleanRequestNote_`), shown in the pending queues and an admin's staff history, and never returned to teachers (`teacherHistory_` has none; `getStaffHistoryWithActions` drops them for non-admins). They are not in Form Responses 1 or any email.
+   - Archive sheets keep their **School Year** column where it was when the archive was created; a source column added later (Notes) goes after it. All writes go through `appendArchiveRows_`, and `archiveRowsWithLabel_` / `restorePriorYear` find the label by the School Year header. Don't go back to "label = one past the source width".
 
 3. **TST Usage (New)** - Pending and processed usage requests
    - Columns: Email (A), Name (B), Date (C), Used (D), Status (E), Timestamp (F)
