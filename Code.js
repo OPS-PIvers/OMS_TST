@@ -4036,7 +4036,7 @@ function scheduleData_(effectiveFilter, onlyEmail) {
   // 2b. Coverage already assigned in this building. The hourglass only knows about
   //     a request someone filed; this is the assignment itself, so a person who was
   //     given coverage and never submitted the form is still visibly taken.
-  const assignedMap = assignedCoverageMap_(effectiveFilter, allAssignments);
+  const assignedMap = assignedCoverageMap_(effectiveFilter, allAssignments, approvalsValues);
 
   // 3. Process Schedule Data
   // We return a structured object: { "September": [ { name, email, days, period, hours, pendingRequests }, ... ], ... }
@@ -4103,7 +4103,12 @@ function scheduleData_(effectiveFilter, onlyEmail) {
  *
  * Cancelled assignments are left out — the whole reason to cancel is to free the
  * person up. Recorded ones stay in while the date is still to come: the admin is
- * looking at this to see who is committed on a given day.
+ * looking at this to see who is committed on a given day — but only while the
+ * request they filed is still alive (pending or approved). An admin who denies or
+ * deletes that request is calling the coverage off, and a card still saying
+ * "Assigned" on the schedule contradicts them. scheduledHoursMap_ already drops
+ * those hours on the same rule (earnedRequestKeys_), so the card and the
+ * "(+N scheduled)" beside it now agree.
  *
  * Past dates are left out. The grid cell is month x weekday, so a coverage from
  * last Friday sat on every Friday of the month and read as if the person were still
@@ -4113,9 +4118,10 @@ function scheduleData_(effectiveFilter, onlyEmail) {
  * drop it into the one grid cell that would double-book it. The date itself is
  * what the admin asked to see, so it travels pre-formatted.
  */
-function assignedCoverageMap_(building, allAssignments) {
+function assignedCoverageMap_(building, allAssignments, approvalsValues) {
   const hasCalendar = !!calendarIdFor_(building);
   const calendarName = hasCalendar ? calendarNameFor_(building) : '';
+  const requests = earnedRequestKeys_(approvalsValues || approvalsValues_());
   const map = {};
 
   (allAssignments || assignmentRows_()).filter(a => a.building === building &&
@@ -4123,6 +4129,9 @@ function assignedCoverageMap_(building, allAssignments) {
     const key = a.subEmail.toString().trim().toLowerCase();
     const day = parseYmd_(a.date);
     if (!key || !day) return;
+    // Recorded, and the request it filed has since been denied or deleted.
+    if (a.status === ASSIGNMENT_STATUS_.recorded &&
+        !requests.live.has(earnedKey_(a.subEmail, a.date, a.period))) return;
     // Once the day is over it can't collide with anything (see scheduleData_).
     if (daysSinceDate_(a.date) > 0) return;
 
@@ -4175,16 +4184,35 @@ function assignedCoverageMap_(building, allAssignments) {
  * Combined across buildings, like `hours`. Matched on email + date + period name
  * (earnedKey_), the same rule linkFiledAssignments_ uses.
  */
-function scheduledHoursMap_(allAssignments, approvalsValues) {
+/**
+ * Earned requests on TST Approvals (New), as earnedKey_ sets: `approved`, `pending`
+ * (neither approved nor denied) and `live` (either). Denied rows are in none of
+ * them. One reading shared by the schedule's hours and its Assigned cards, so the
+ * two cannot disagree about whether a recorded coverage is still happening.
+ */
+function earnedRequestKeys_(approvalsValues) {
   const approved = new Set();
   const pending = new Set();
-  for (let i = 1; i < approvalsValues.length; i++) {
+  const live = new Set();
+  for (let i = 1; i < (approvalsValues || []).length; i++) {
     const r = approvalsValues[i];
     if (!r[0]) continue;
     const key = earnedKey_(r[0], r[4], r[5]);
-    if (r[8] === true || r[8] === 'TRUE') approved.add(key);
-    else if (!(r[10] === true || r[10] === 'TRUE')) pending.add(key);
+    if (r[8] === true || r[8] === 'TRUE') { approved.add(key); live.add(key); }
+    else if (!(r[10] === true || r[10] === 'TRUE')) { pending.add(key); live.add(key); }
   }
+  return { approved: approved, pending: pending, live: live };
+}
+
+function approvalsValues_() {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('TST Approvals (New)');
+  return sheet ? sheet.getDataRange().getValues() : [];
+}
+
+function scheduledHoursMap_(allAssignments, approvalsValues) {
+  const requests = earnedRequestKeys_(approvalsValues);
+  const approved = requests.approved;
+  const pending = requests.pending;
 
   const map = {};
   allAssignments.forEach(a => {
