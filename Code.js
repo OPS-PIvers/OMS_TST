@@ -1301,13 +1301,13 @@ function archiveRowsByEmails_(ss, srcName, archName, approvedIdx, emailSet, year
     const isApproved = r[approvedIdx] === true || r[approvedIdx] === 'TRUE';
     const emailLower = r[0].toString().trim().toLowerCase();
     if (isApproved && emailSet.has(emailLower)) {
-      toArchive.push(r.concat([yearName]));
+      toArchive.push(r);
       rowsToDelete.push(i + 1); // 1-based
     }
   }
 
   if (toArchive.length) {
-    arch.getRange(arch.getLastRow() + 1, 1, toArchive.length, toArchive[0].length).setValues(toArchive);
+    appendArchiveRows_(arch, headers, toArchive, yearName);
     rowsToDelete.sort((a, b) => b - a).forEach(rn => src.deleteRow(rn));
   }
 }
@@ -1392,7 +1392,7 @@ function archivePriorYear(building, cutoff, label, apply) {
         if (!when) { if (approved) unreadableDates.push(summary); continue; }
         if (when >= cutoffDate || denied) continue;
         if (!approved) { skippedPending.push(summary); continue; }
-        rows.push({ summary: summary, row: i + 1, values: r.slice(0, width).concat([tag]) });
+        rows.push({ summary: summary, row: i + 1, values: r.slice(0, width) });
         moved[s.key][email] = round((moved[s.key][email] || 0) + summary.hours);
       }
       plan[s.key] = { sheet: s, header: data[0], width: width, rows: rows };
@@ -1450,8 +1450,7 @@ function archivePriorYear(building, cutoff, label, apply) {
         target.appendRow(p.header.concat(['School Year']));
         target.setFrozenRows(1);
       }
-      const values = p.rows.map(m => m.values);
-      target.getRange(target.getLastRow() + 1, 1, values.length, values[0].length).setValues(values);
+      appendArchiveRows_(target, p.header, p.rows.map(m => m.values), tag);
       const src = ss.getSheetByName(s.src);
       p.rows.map(m => m.row).sort((a, b) => b - a).forEach(rn => src.deleteRow(rn));
     });
@@ -1495,7 +1494,8 @@ function restorePriorYear(label, apply) {
 
     plans.forEach(p => {
       if (!p.matches.length) return;
-      const values = p.matches.map(m => m.values.slice(0, p.width));
+      const labelIdx = archiveLabelCol_(p.arch, p.width);
+      const values = p.matches.map(m => fromArchiveRow_(m.values, labelIdx, p.width));
       p.src.getRange(p.src.getLastRow() + 1, 1, values.length, p.width).setValues(values);
       p.matches.map(m => m.row).sort((a, b) => b - a).forEach(rn => p.arch.deleteRow(rn));
     });
@@ -1507,15 +1507,70 @@ function restorePriorYear(label, apply) {
   }
 }
 
-// Archive rows carry their label one column past the source sheet's own columns
-// (archiveRowsByEmails_ appends it the same way).
+// Archive rows carry their label in the archive's School Year column — the one
+// just past the source sheet's columns when the archive was created.
 function archiveRowsWithLabel_(arch, width, tag) {
   const data = arch.getDataRange().getValues();
+  const labelIdx = archiveLabelColFromHeader_(data[0], width);
   const out = [];
   for (let i = 1; i < data.length; i++) {
-    if ((data[i][width] || '').toString().trim() === tag) out.push({ row: i + 1, values: data[i] });
+    if ((data[i][labelIdx] || '').toString().trim() === tag) out.push({ row: i + 1, values: data[i] });
   }
   return out;
+}
+
+// ===== Archive column alignment =====
+// An archive sheet is created as the source's header + "School Year". A source
+// that later gains a column (TST Approvals (New) gains Notes) must not push the
+// label to the right of where the archive's older rows have it, or the archive's
+// School Year column would hold notes and restorePriorYear would miss old labels.
+// So the label always goes in the archive's School Year column, the source's
+// columns before it stay where they were, and any newer source columns go after
+// it, each labelled with its source header.
+
+function archiveLabelColFromHeader_(headerRow, fallback) {
+  const header = headerRow || [];
+  const idx = header.map(h => (h || '').toString().trim()).indexOf('School Year');
+  return idx >= 0 ? idx : fallback;
+}
+
+function archiveLabelCol_(arch, fallback) {
+  const lastCol = arch.getLastColumn();
+  if (lastCol < 1) return fallback;
+  return archiveLabelColFromHeader_(arch.getRange(1, 1, 1, lastCol).getValues()[0], fallback);
+}
+
+// One source row as an archive row: its columns before the label, the label, then
+// the rest.
+function toArchiveRow_(srcRow, labelIdx, label) {
+  const before = srcRow.slice(0, labelIdx);
+  while (before.length < labelIdx) before.push('');
+  return before.concat([label], srcRow.slice(labelIdx));
+}
+
+// The reverse: an archive row back to a source row `width` columns wide.
+function fromArchiveRow_(archRow, labelIdx, width) {
+  const out = archRow.slice(0, labelIdx).concat(archRow.slice(labelIdx + 1)).slice(0, width);
+  while (out.length < width) out.push('');
+  return out;
+}
+
+function appendArchiveRows_(arch, srcHeader, srcRows, label) {
+  if (!srcRows.length) return;
+  const width = srcRows.reduce((w, r) => Math.max(w, r.length), 0);
+  const labelIdx = archiveLabelCol_(arch, srcHeader.length);
+  const values = srcRows.map(r => {
+    const row = toArchiveRow_(r, labelIdx, label);
+    while (row.length < width + 1) row.push('');
+    return row;
+  });
+  // Name any source column that now sits past the label.
+  if (width > labelIdx) {
+    const existing = arch.getRange(1, labelIdx + 2, 1, width - labelIdx).getValues()[0];
+    const names = existing.map((h, k) => (h !== '' && h != null) ? h : (srcHeader[labelIdx + k] || ''));
+    arch.getRange(1, labelIdx + 2, 1, names.length).setValues([names]);
+  }
+  arch.getRange(arch.getLastRow() + 1, 1, values.length, values[0].length).setValues(values);
 }
 
 function parseCleanupDate_(v) {
@@ -1557,13 +1612,13 @@ function archiveRowsByBuilding_(ss, srcName, archName, buildingIdx, approvedIdx,
     const isApproved = r[approvedIdx] === true || r[approvedIdx] === 'TRUE';
     const rowBuilding = (r[buildingIdx] || 'OMS').toString();
     if (isApproved && rowBuilding === building) {
-      toArchive.push(r.concat([yearName]));
+      toArchive.push(r);
       rowsToDelete.push(i + 1); // 1-based
     }
   }
 
   if (toArchive.length) {
-    arch.getRange(arch.getLastRow() + 1, 1, toArchive.length, toArchive[0].length).setValues(toArchive);
+    appendArchiveRows_(arch, headers, toArchive, yearName);
     rowsToDelete.sort((a, b) => b - a).forEach(rn => src.deleteRow(rn));
   }
 }
@@ -2174,7 +2229,7 @@ function pendingEarnedFor_(building, approvalsValues) {
     const sheet = ss.getSheetByName('TST Approvals (New)');
     data = sheet.getDataRange().getValues();
   }
-  data.shift();
+  const notesIdx = approvalsNotesCol_(data.shift());
 
   return data.map((r, i) => {
     // Col N(13) is Building
@@ -2191,6 +2246,7 @@ function pendingEarnedFor_(building, approvalsValues) {
       status: r[8],
       denied: r[10],
       building: rowBuilding,
+      notes: requestNoteAt_(r, notesIdx),
       rowIndex: i + 2
     };
   }).filter(item => {
@@ -2233,6 +2289,7 @@ function pendingUsedFor_(building) {
       used: r[3],
       status: r[4],
       building: rowBuilding,
+      notes: requestNoteAt_(r, 6), // G: Notes
       rowIndex: i + 2
     };
   }).filter(item => {
@@ -2305,12 +2362,17 @@ function teacherHistory_(targetEmail) {
  */
 function getStaffHistoryWithActions(targetEmail) {
   assertSelfOrManagerOf_(targetEmail);
+  const ctx = getUserContext();
+  // Request notes are written by admins, for admins; a teacher calling this for
+  // their own history doesn't get them.
+  const showNotes = isAdmin_(ctx);
   const ss = SpreadsheetApp.getActiveSpreadsheet();
 
   // 1. Get Earned (ALL - Pending, Approved, Denied)
   const earnedSheet = ss.getSheetByName('TST Approvals (New)');
   const earnedData = earnedSheet.getDataRange().getValues();
-  earnedData.shift();
+  const earnedHeader = earnedData.shift();
+  const earnedNotesIdx = showNotes ? approvalsNotesCol_(earnedHeader) : -1;
 
   const earned = earnedData
     .map((r, i) => {
@@ -2333,7 +2395,8 @@ function getStaffHistoryWithActions(targetEmail) {
         rowIndex: i + 2, // 1-based index + header (correct sheet position)
         sheetType: 'earned',
         amountType: r[6], // Time Type (Full/Half)
-        building: (r[13] || 'OMS').toString() // building the earned row was submitted under
+        building: (r[13] || 'OMS').toString(), // building the earned row was submitted under
+        notes: requestNoteAt_(r, earnedNotesIdx)
       };
     })
     .filter(item => item !== null);
@@ -2361,7 +2424,8 @@ function getStaffHistoryWithActions(targetEmail) {
         rowIndex: i + 2, // 1-based index + header (correct sheet position)
         sheetType: 'used',
         amountType: 'N/A',
-        building: (r[7] || 'OMS').toString()
+        building: (r[7] || 'OMS').toString(),
+        notes: showNotes ? requestNoteAt_(r, 6) : ''
       };
     })
     .filter(item => item !== null);
@@ -2666,6 +2730,16 @@ function updateEarnedRow_(rowIndex, newData) {
   approvalSheet.getRange(rowIndex, 7).setValue(newData.amountType);
   approvalSheet.getRange(rowIndex, 8).setValue(newData.amountDecimal);
 
+  // Notes live only here (Form Responses 1 mirrors the Google Form's questions).
+  // Only when the editor sent the field, so an older client can't blank them.
+  if (newData && Object.prototype.hasOwnProperty.call(newData, 'notes')) {
+    const note = cleanRequestNote_(newData.notes);
+    const header = approvalSheet.getRange(1, 1, 1, Math.max(approvalSheet.getLastColumn(), 1)).getValues()[0];
+    let notesIdx = approvalsNotesCol_(header);
+    if (notesIdx < 0 && note) notesIdx = ensureApprovalsNotesCol_(approvalSheet);
+    if (notesIdx >= 0) approvalSheet.getRange(rowIndex, notesIdx + 1).setValue(note);
+  }
+
   return true;
 }
 
@@ -2725,7 +2799,52 @@ function updateUsedRow_(rowIndex, newData) {
   // Cols: C=Date (3), D=Amount (4)
   sheet.getRange(rowIndex, 3).setValue(newData.date);
   sheet.getRange(rowIndex, 4).setValue(newData.amount);
+  // G=Notes (7). Only when the editor sent the field, so an older client that
+  // doesn't know about notes can't blank them.
+  if (newData && Object.prototype.hasOwnProperty.call(newData, 'notes')) {
+    sheet.getRange(rowIndex, 7).setValue(cleanRequestNote_(newData.notes));
+  }
   return true;
+}
+
+// ===== Request notes =====
+// An optional note on an Earned or Usage request, typed by an admin in Add TST
+// Requests or the Edit modal. Usage keeps it in its own column G (Notes). Earned
+// keeps it in a column headed "Notes" on TST Approvals (New), found by its header
+// rather than a fixed letter and added the first time anyone writes a note, so a
+// sheet that never gets a note is left exactly as it is.
+const REQUEST_NOTE_MAX_ = 500;
+const APPROVALS_NOTES_HEADER_ = 'Notes';
+
+function cleanRequestNote_(value) {
+  if (value == null) return '';
+  return value.toString().trim().slice(0, REQUEST_NOTE_MAX_);
+}
+
+function requestNoteAt_(row, idx) {
+  if (idx == null || idx < 0 || !row || idx >= row.length) return '';
+  const v = row[idx];
+  return v == null ? '' : v.toString();
+}
+
+// 0-based index of the Notes column in a TST Approvals (New) header row, or -1.
+function approvalsNotesCol_(headerRow) {
+  const header = headerRow || [];
+  for (let i = 0; i < header.length; i++) {
+    if ((header[i] || '').toString().trim().toLowerCase() === APPROVALS_NOTES_HEADER_.toLowerCase()) return i;
+  }
+  return -1;
+}
+
+// The Notes column's 0-based index, adding its header after the last used column
+// (never before N, Building) when the sheet doesn't have one yet.
+function ensureApprovalsNotesCol_(sheet) {
+  const lastCol = Math.max(sheet.getLastColumn(), 1);
+  const idx = approvalsNotesCol_(sheet.getRange(1, 1, 1, lastCol).getValues()[0]);
+  if (idx >= 0) return idx;
+  const col = Math.max(lastCol, 14) + 1;
+  sheet.getRange(1, col).setValue(APPROVALS_NOTES_HEADER_);
+  return col - 1;
 }
 
 /**
@@ -2757,7 +2876,7 @@ function submitUsage_(formObj) {
     formObj.amount,
     false, // Default unchecked
     "",    // No timestamp yet
-    formObj.notes || "",
+    cleanRequestNote_(formObj.notes),
     building
   ]);
   return true;
@@ -2802,7 +2921,8 @@ function submitEarned_(formObj) {
     period: formObj.period,
     amountType: formObj.amountType,
     amountDecimal: formObj.amountDecimal,
-    building: formObj.building
+    building: formObj.building,
+    notes: formObj.notes
   });
   
   return true;
@@ -3086,6 +3206,7 @@ function processEarnedSubmission_(data) {
     amountDecimal, 
     building 
   } = data;
+  const notes = cleanRequestNote_(data.notes);
 
   // Clean Subbed For Name (Remove Titles for Legacy Form compatibility)
   if (subbedFor) {
@@ -3136,8 +3257,8 @@ function processEarnedSubmission_(data) {
       }
     }
 
-    // Append to Approvals (Col A:N)
-    approvalSheet.appendRow([
+    // Append to Approvals (Col A:N, plus the Notes column when there is a note)
+    const newRow = [
       email,          // A: Email
       earnerName,     // B: Name
       subbedFor,      // C: Subbed For
@@ -3152,7 +3273,14 @@ function processEarnedSubmission_(data) {
       "",             // L: Denied TS
       "",             // M: Denial Reason
       earnerBuilding  // N: Building
-    ]);
+    ];
+    // The Notes column is only added to the sheet once someone writes a note.
+    const notesIdx = notes ? ensureApprovalsNotesCol_(approvalSheet) : approvalsNotesCol_(existing[0]);
+    if (notes) {
+      while (newRow.length <= notesIdx) newRow.push('');
+      newRow[notesIdx] = notes;
+    }
+    approvalSheet.appendRow(newRow);
 
     // Filed through the Submit form or the Google Form rather than the Record
     // button: the assignment it answers is recorded now, not left "Not recorded".

@@ -26,6 +26,7 @@ node test/run.js       # no dependencies, no network
 | `performance.test.js` | Read cost: App Config is read once per call however many assignments there are, the cache never serves stale or shared config, and each Master Schedule row carries only its own month's items. |
 | `queue_lock.test.js` | The every-minute email/calendar trigger: it takes the document lock (never the script lock a Submit waits on), skips the lock and the directory read when idle, still cleans up and still sends with no document lock. |
 | `staff_add.test.js` | Add Staff with an email already in the directory: nothing is written until the admin confirms, then they are added to the building and/or reactivated there, balances and primary building untouched. |
+| `request_notes.test.js` | Notes on Earned and Usage requests: saved from the batch window and the Edit modals, shown to admins and never to teachers, the Earned Notes column added only when needed, and archives keeping School Year in place once it exists. |
 | `legacy_globals.test.js` | `Code_legacy.js` stays out of the deployed file set, and what its duplicate globals used to shadow. |
 | `record_ui_calls.js` | Regenerates `ui_calls.json`. Needs Playwright; everything else does not. |
 
