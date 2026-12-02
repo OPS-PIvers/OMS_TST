@@ -200,6 +200,47 @@ exports.run = function ({ test, assert }) {
     assert.equal(booked[0].recorded, true);
   });
 
+  // An admin who denies (or deletes) the request a recorded assignment filed is
+  // calling the coverage off. The card used to stay on the grid regardless, while
+  // the "(+N scheduled)" beside it had already dropped those hours.
+  // The request recordAssignment filed: this person, on SOON (the fixtures carry
+  // older requests for the same teacher).
+  const approvalRowFor = (env, email) => {
+    const values = env.sheet('TST Approvals (New)').values;
+    for (let i = 1; i < values.length; i++) {
+      if (values[i][0] === email && String(values[i][4]).slice(0, 10) === SOON.key) return i + 1;
+    }
+    throw new Error('no request filed for ' + email + ' on ' + SOON.key);
+  };
+
+  test('a recorded assignment leaves the grid once its request is denied', () => {
+    const env = envFor(USERS.omsAdmin);
+    const id = assign(env);
+    assert.allowed(env.attempt('recordAssignment', id, USERS.omsTeacher));
+    assert.allowed(env.attempt('denyEarnedRow', approvalRowFor(env, USERS.omsTeacher),
+      { send: false, reason: 'Not needed after all' }));
+
+    assert.equal(bookingsFor(env, 'OMS', SOON.month, USERS.omsTeacher).length, 0);
+  });
+
+  test('a recorded assignment leaves the grid once its request is deleted', () => {
+    const env = envFor(USERS.omsAdmin);
+    const id = assign(env);
+    assert.allowed(env.attempt('recordAssignment', id, USERS.omsTeacher));
+    assert.allowed(env.attempt('deleteEarnedRow', approvalRowFor(env, USERS.omsTeacher)));
+
+    assert.equal(bookingsFor(env, 'OMS', SOON.month, USERS.omsTeacher).length, 0);
+  });
+
+  test('a recorded assignment whose request is approved stays on the grid', () => {
+    const env = envFor(USERS.omsAdmin);
+    const id = assign(env);
+    assert.allowed(env.attempt('recordAssignment', id, USERS.omsTeacher));
+    assert.allowed(env.attempt('approveEarnedRow', approvalRowFor(env, USERS.omsTeacher), { send: false }));
+
+    assert.equal(bookingsFor(env, 'OMS', SOON.month, USERS.omsTeacher).length, 1);
+  });
+
   // ---- Scope -----------------------------------------------------------------
 
   test("another building's assignments stay out of this building's grid", () => {
