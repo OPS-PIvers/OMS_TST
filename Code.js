@@ -233,6 +233,7 @@ let configRowsMemo_ = null;
 /** Drops this execution's cached reads. The tests call it between simulated requests. */
 function resetExecutionCache_() {
   configRowsMemo_ = null;
+  alsoNotifyMemo_ = null;
 }
 
 /**
@@ -608,8 +609,84 @@ function getStaffIndices_(sheet) {
     building: find('building', 8),
     archived: ensureColumn_(sheet, 'archiv', 'Archived'),             // creates J if missing
     lastFinalized: ensureColumn_(sheet, 'last final', 'Last Finalized'), // creates K if missing
-    pendingFinalize: ensureColumn_(sheet, 'pending', 'Pending Finalize') // creates L if missing
+    pendingFinalize: ensureColumn_(sheet, 'pending', 'Pending Finalize'), // creates L if missing
+    alsoNotify: find('also notify', -1) // M; created by setAlsoNotify_ on the first value
   };
+}
+
+// ===== Also Notify =====
+// A staff member's Also Notify (M) lists addresses that get a copy of every
+// coverage email sent to that person — e.g. the teacher a para works with. It is
+// never an identity: lookups, history and Record links all stay on the person's
+// own email (B).
+const ALSO_NOTIFY_MAX_ = 3;
+
+/**
+ * Cleans and checks an Also Notify value (a string or list). Returns the
+ * addresses joined for the cell, or '' when blank. Throws on a malformed
+ * address, the person's own address, or more than ALSO_NOTIFY_MAX_.
+ */
+function normalizeAlsoNotify_(value, ownEmail) {
+  const raw = Array.isArray(value) ? value.join(',') : (value == null ? '' : value).toString();
+  const own = (ownEmail || '').toString().trim().toLowerCase();
+  const seen = {};
+  const list = [];
+  raw.split(/[,;\s]+/).map(e => e.trim()).filter(Boolean).forEach(e => {
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) throw new Error('"' + e + '" is not a valid email address.');
+    const low = e.toLowerCase();
+    if (low === own) throw new Error("Also notify can't be the person's own email.");
+    if (seen[low]) return;
+    seen[low] = true;
+    list.push(e);
+  });
+  if (list.length > ALSO_NOTIFY_MAX_) throw new Error('Also notify takes at most ' + ALSO_NOTIFY_MAX_ + ' addresses.');
+  return list.join(', ');
+}
+
+/** Writes a row's Also Notify cell, creating the column the first time a value is set. */
+function setAlsoNotify_(sheet, idx, row, value) {
+  if (idx.alsoNotify < 0) {
+    if (!value) return;
+    idx.alsoNotify = ensureColumn_(sheet, 'also notify', 'Also Notify');
+  }
+  sheet.getRange(row, idx.alsoNotify + 1).setValue(value);
+}
+
+// email (lowercase) -> [addresses], read once per execution.
+let alsoNotifyMemo_ = null;
+
+/** The Also Notify addresses for one staff email ([] when none). */
+function alsoNotifyFor_(email) {
+  const key = (email || '').toString().trim().toLowerCase();
+  if (!key) return [];
+  if (!alsoNotifyMemo_) {
+    alsoNotifyMemo_ = {};
+    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Staff Directory');
+    if (sheet) {
+      const data = sheet.getDataRange().getValues();
+      const headers = (data[0] || []).map(h => h.toString().toLowerCase());
+      const iEmail = headers.findIndex(h => h.includes('email'));
+      const iAlso = headers.findIndex(h => h.includes('also notify'));
+      if (iAlso > -1) {
+        for (let i = 1; i < data.length; i++) {
+          const e = (data[i][iEmail > -1 ? iEmail : 1] || '').toString().trim().toLowerCase();
+          const list = (data[i][iAlso] || '').toString().split(/[,;\s]+/).map(x => x.trim()).filter(Boolean);
+          if (e && list.length) alsoNotifyMemo_[e] = list;
+        }
+      }
+    }
+  }
+  return (alsoNotifyMemo_[key] || []).filter(x => x.toLowerCase() !== key);
+}
+
+/**
+ * Email options for a coverage email to `email`: copies in that person's Also
+ * Notify addresses. Use on every assignment email sent to the person covering or
+ * the person covered for, and nowhere else.
+ */
+function coverageEmailOpts_(email, opts) {
+  const cc = alsoNotifyFor_(email);
+  return cc.length ? Object.assign({}, opts, { cc: cc.join(',') }) : Object.assign({}, opts);
 }
 
 // Parses the Archived (J) cell into a list of building codes the staff member is
@@ -806,6 +883,7 @@ function addStaffMember(data) {
   }
   const carryOver = Number(data.carryOver) || 0;
   const paidOut = Number(data.paidOut) || 0;
+  const alsoNotify = normalizeAlsoNotify_(data.alsoNotify, email);
 
   assertCanAssignBuildings_(ctx, building);
 
@@ -835,6 +913,7 @@ function addStaffMember(data) {
   sheet.getRange(newRow, idx.paid + 1).setValue(paidOut);
   sheet.getRange(newRow, idx.building + 1).setValue(building);
   sheet.getRange(newRow, idx.archived + 1).setValue(false);
+  if (alsoNotify) setAlsoNotify_(sheet, idx, newRow, alsoNotify);
 
   return { added: true };
 }
@@ -926,9 +1005,14 @@ function updateStaffMember(email, data) {
   const newBuilding = provided || all[i][idx.building].toString();
   if (provided) assertCanAssignBuildings_(ctx, newBuilding);
 
+  // Checked before anything is written, so a bad address changes nothing.
+  const alsoNotify = data.alsoNotify !== undefined
+    ? normalizeAlsoNotify_(data.alsoNotify, all[i][idx.email]) : undefined;
+
   const row = i + 1;
   if (data.name !== undefined) sheet.getRange(row, idx.name + 1).setValue(data.name.toString().trim());
   if (data.role !== undefined) sheet.getRange(row, idx.role + 1).setValue(data.role);
+  if (alsoNotify !== undefined) setAlsoNotify_(sheet, idx, row, alsoNotify);
   sheet.getRange(row, idx.building + 1).setValue(newBuilding);
 
   // Carry Over / Paid Out are owned by the primary building. Only the primary
@@ -1924,6 +2008,7 @@ function staffDirectoryData_(buildingFilter, targetEmail, includeArchived, balan
   const buildingIdx = headers.findIndex(h => h.toString().toLowerCase().includes('building'));
   const archivedIdx = headers.findIndex(h => h.toString().toLowerCase().includes('archiv'));
   const pendingFinalizeIdx = headers.findIndex(h => h.toString().toLowerCase().includes('pending'));
+  const alsoNotifyIdx = headers.findIndex(h => h.toString().toLowerCase().includes('also notify'));
 
   const iName = nameIdx > -1 ? nameIdx : 0;
   const iEmail = emailIdx > -1 ? emailIdx : 1;
@@ -1978,6 +2063,7 @@ function staffDirectoryData_(buildingFilter, targetEmail, includeArchived, balan
       archivedBuildings: archivedList.join(', '),
       pendingFinalize: !!pendingFinalizeYear,       // flagged by a non-primary building's finalize
       pendingFinalizeYear: pendingFinalizeYear,
+      alsoNotify: alsoNotifyIdx > -1 ? (r[alsoNotifyIdx] || '').toString().trim() : '',
       total: carryOver + dynStats.earned - dynStats.used - paidOut,
       rowIndex: i + 2
     };
@@ -3523,13 +3609,16 @@ function processEmailQueue_() {
         sheet.getRange(item.rowIndex, statusIdx + 1).setValue('Processing');
         SpreadsheetApp.flush(); // Force update to sheet
         
-        MailApp.sendEmail({
+        const message = {
           to: item.recipient,
           subject: item.subject,
           htmlBody: item.body,
           name: ctx.name || "TST Admin",
           replyTo: ctx.email
-        });
+        };
+        // A coverage email copies the person's Also Notify addresses.
+        if (item.options && item.options.cc) message.cc = item.options.cc;
+        MailApp.sendEmail(message);
         
         sheet.getRange(item.rowIndex, statusIdx + 1).setValue('Sent');
         sheet.getRange(item.rowIndex, statusIdx + 2).setValue(new Date());
@@ -4483,7 +4572,7 @@ function sendAssignmentEmails_(a) {
     subBody,
     'Record My TST Time',
     buildingName,
-    Object.assign({ buttonUrl: recordUrl }, opts)
+    coverageEmailOpts_(a.subEmail, Object.assign({ buttonUrl: recordUrl }, opts))
   );
 
   // The person being covered for. Free-text entries ("Activity Bus") have no email.
@@ -4507,7 +4596,7 @@ function sendAssignmentEmails_(a) {
       coveredBody,
       'View My TST',
       buildingName,
-      opts
+      coverageEmailOpts_(a.coveredForEmail, opts)
     );
   }
 
@@ -4572,7 +4661,7 @@ function sendAssignmentReminder_(a) {
     body,
     'Record My TST Time',
     buildingName,
-    { buildingCode: a.building, buttonUrl: recordUrl }
+    coverageEmailOpts_(a.subEmail, { buildingCode: a.building, buttonUrl: recordUrl })
   );
 }
 
@@ -4589,7 +4678,7 @@ function sendAssignmentCancelledEmails_(a) {
     `You do not need to cover this class.</p>` +
     assignmentCalendarRemovedLine_(a);
 
-  sendStyledEmail_(a.subEmail, subject, 'Coverage Cancelled', subBody, 'View My TST', buildingName, opts);
+  sendStyledEmail_(a.subEmail, subject, 'Coverage Cancelled', subBody, 'View My TST', buildingName, coverageEmailOpts_(a.subEmail, opts));
 
   if (a.coveredForEmail) {
     const coveredBody =
@@ -4599,7 +4688,7 @@ function sendAssignmentCancelledEmails_(a) {
       `<strong>${escapeHtml_(a.subName)}</strong> is no longer assigned.</p>` +
       assignmentCalendarRemovedLine_(a);
 
-    sendStyledEmail_(a.coveredForEmail, subject, 'Coverage Cancelled', coveredBody, 'View My TST', buildingName, opts);
+    sendStyledEmail_(a.coveredForEmail, subject, 'Coverage Cancelled', coveredBody, 'View My TST', buildingName, coverageEmailOpts_(a.coveredForEmail, opts));
   }
 }
 
@@ -5582,7 +5671,7 @@ function sendAssignmentChangeEmails_(a, before, notify) {
         assignmentCalendarUpdatedLine_(a) +
         `<p style="font-size: 13px; color: #6b7280;">If you have a conflict, contact ${escapeHtml_(adminName)} directly.</p>`;
       sendStyledEmail_(a.subEmail, assignmentSubject_(a, 'TST Coverage Updated'), 'TST Coverage Updated',
-        body, 'Record My TST Time', buildingName, Object.assign({ buttonUrl: recordUrl }, opts));
+        body, 'Record My TST Time', buildingName, coverageEmailOpts_(a.subEmail, Object.assign({ buttonUrl: recordUrl }, opts)));
       sent++;
     }
   }
@@ -5606,7 +5695,7 @@ function sendAssignmentChangeEmails_(a, before, notify) {
           `<strong>${escapeHtml_(periodText)}</strong> class on <strong>${escapeHtml_(dateLong)}</strong>.</p>` +
           details + noteHtml + assignmentCalendarLine_(a);
         sendStyledEmail_(a.coveredForEmail, assignmentSubject_(a, 'TST Coverage Arranged'), 'TST Coverage Arranged',
-          body, 'View My TST', buildingName, opts);
+          body, 'View My TST', buildingName, coverageEmailOpts_(a.coveredForEmail, opts));
         sent++;
       } else {
         const rows = assignmentChangeRows_(before, a, 'noteToCovered')
@@ -5618,7 +5707,7 @@ function sendAssignmentChangeEmails_(a, before, notify) {
             `<strong>${escapeHtml_(periodText)}</strong> class on <strong>${escapeHtml_(dateLong)}</strong>.</p>` +
             changeTable_(rows) + details + noteHtml + assignmentCalendarUpdatedLine_(a);
           sendStyledEmail_(a.coveredForEmail, assignmentSubject_(a, 'TST Coverage Updated'), 'TST Coverage Updated',
-            body, 'View My TST', buildingName, opts);
+            body, 'View My TST', buildingName, coverageEmailOpts_(a.coveredForEmail, opts));
           sent++;
         }
       }
@@ -5633,7 +5722,7 @@ function sendAssignmentChangeEmails_(a, before, notify) {
         `<strong>${escapeHtml_(a.subName)}</strong> is no longer covering your class.</p>` +
         `<p style="font-size: 13px; color: #6b7280;">Contact ${escapeHtml_(adminName)} if you still need coverage.</p>`;
       sendStyledEmail_(oldEmail, 'TST Coverage Changed: ' + shortDate_(before.date) + ' — ' + before.period,
-        'Coverage Changed', body, 'View My TST', buildingName, opts);
+        'Coverage Changed', body, 'View My TST', buildingName, coverageEmailOpts_(oldEmail, opts));
       sent++;
     }
   }

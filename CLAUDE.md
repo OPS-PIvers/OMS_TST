@@ -93,12 +93,13 @@ STATE = {
 The application relies on four key sheets within the bound Google Spreadsheet:
 
 1. **Staff Directory** - User directory with roles and balances
-   - Columns: Name (A), Email (B), Role (C), Earned (D), Used (E), Carry Over (F), Paid Out (G), Running Total (H, ARRAYFORMULA), Building (I), Archived (J), Last Finalized (K), Pending Finalize (L)
+   - Columns: Name (A), Email (B), Role (C), Earned (D), Used (E), Carry Over (F), Paid Out (G), Running Total (H, ARRAYFORMULA), Building (I), Archived (J), Last Finalized (K), Pending Finalize (L), Also Notify (M)
    - Role determines access level: "Teacher", "Admin", or "Super Admin"
    - Building (I) supports comma-separated multi-building assignment (e.g. `OMS, OHS`). **The first building listed is the PRIMARY building** (existing implicit convention — `getUserContext` uses `assignedBuildings[0]`).
    - Archived (J): **per-building** soft-delete — a comma-separated list of buildings the person is archived FROM. Archiving from one building doesn't affect others; "fully archived" = archived from all assigned buildings. Auto-created if missing.
    - Last Finalized (K): school-year name of the last year-end roll for this person; prevents double-rolling staff who span buildings. Auto-created if missing.
    - Pending Finalize (L): school-year name set when a **non-primary** building finalizes a shared person (primary elsewhere); drives the "Pending finalize" UI chip and is cleared when the primary building finalizes them. Auto-created if missing.
+   - Also Notify (M): optional, up to 3 addresses that get a CC of every **coverage** email sent to this person (assigned, edited, cancelled, reminders), e.g. the teacher a para works with. Set in Add/Edit Staff, checked by `normalizeAlsoNotify_`, applied through `coverageEmailOpts_` → the queue's `options.cc`. It is never an identity: lookups, history and Record links stay on Email (B), so don't put a second address in B instead. Created on the first value set (`setAlsoNotify_`); approval, denial and status-report emails are not copied.
    - When adding rows programmatically, set individual cells and leave H blank so the ARRAYFORMULA fills it (do NOT use `appendRow`).
 
    **Ownership model (combined totals + primary building):**
