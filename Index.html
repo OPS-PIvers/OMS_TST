@@ -146,6 +146,10 @@
              <button id="admin-add-btn" onclick="openAdminCreateRequestModal()" class="hidden bg-white text-ops-blue hover:bg-blue-50 transition px-3 py-2 rounded font-bold text-xs uppercase tracking-wide shadow-sm">
               <i class="fas fa-plus-circle mr-1"></i> Add Request
             </button>
+             <!-- Only for admins a Super Admin has turned declined-job tracking on for (STATE.user.declineTracking) -->
+             <button id="admin-decline-btn" onclick="openJobDeclinedModal()" class="hidden bg-white text-ops-red hover:bg-red-50 transition px-3 py-2 rounded font-bold text-xs uppercase tracking-wide shadow-sm">
+              <i class="fas fa-user-xmark mr-1"></i> Job Declined
+            </button>
             
             <!-- User Profile Area -->
             <div class="relative" id="user-profile-container">
@@ -526,6 +530,7 @@
       // Allow Admin or Super Admin to access Admin view
       if (data.role === 'Admin' || data.role === 'Super Admin' || data.isSuperAdmin) {
         document.getElementById('admin-add-btn').classList.remove('hidden');
+        document.getElementById('admin-decline-btn').classList.toggle('hidden', !data.declineTracking);
         switchTab('admin-earned');
         updateBadges(); // Fetch initial counts
         checkEmailService();
@@ -951,6 +956,21 @@
          </div>
        ` : '';
 
+       // Super Admins choose which building admins can log declined jobs.
+       const declineSection = isSuper ? `
+         <div class="mt-2 mb-8">
+            <h4 class="text-sm font-bold text-ops-blue-dark border-b border-gray-200 pb-2 mb-4">Job Declined Tracking</h4>
+            <p class="text-xs text-gray-500 mb-3">Choose which building admins see the Job Declined button. Super Admins always have it. Teachers never see it.</p>
+            <div id="decline-tracking-list"></div>
+            <div class="flex items-center gap-3 mt-3">
+               <button type="button" onclick="saveDeclineTrackingSettings()" class="text-xs font-bold text-ops-blue hover:text-ops-blue-dark uppercase tracking-wide flex items-center">
+                  <i class="fas fa-save mr-1"></i> Save Admins
+               </button>
+               <span id="decline-tracking-status" class="text-xs text-ops-gray"></span>
+            </div>
+         </div>
+       ` : '';
+
        const html = `
          <div class="flex flex-col h-full max-h-[80vh]">
             ${selectorHtml}
@@ -1117,6 +1137,7 @@
                 </div>
 
               </form>
+              ${declineSection}
               ${archivedSection}
             </div>
 
@@ -1130,7 +1151,10 @@
        `;
 
        showModal("Application Settings", html, 'max-w-4xl');
-       if (isSuper) renderArchivedStaffList();
+       if (isSuper) {
+          renderArchivedStaffList();
+          renderDeclineTrackingSettings();
+       }
     }
 
     function renderArchivedStaffList() {
@@ -2506,6 +2530,7 @@
         STATE.pendingUpdates = {};
 
         document.getElementById('admin-add-btn').classList.add('hidden');
+        document.getElementById('admin-decline-btn').classList.add('hidden');
         renderViewAsBanner();
         updateUserInfo();
         renderNav();
@@ -2527,6 +2552,7 @@
       closeModal();
       document.getElementById('profile-dropdown').classList.add('hidden');
       document.getElementById('admin-add-btn').classList.remove('hidden');
+      document.getElementById('admin-decline-btn').classList.toggle('hidden', !STATE.user.declineTracking);
       renderViewAsBanner();
       updateUserInfo();
       renderNav();
@@ -4639,6 +4665,302 @@
       }
     }
 
+    // --- Job Declined (admins a Super Admin has turned it on for) ---
+    // Logs that a teacher turned down a coverage job, so it sits on their record.
+    // Admin-only on purpose: teachers have no decline button and never see these.
+    function openJobDeclinedModal() {
+      if (!STATE.user || !STATE.user.declineTracking) return;
+      const staffList = sortStaffData(STATE.user.staffData || [], STATE.sortOption);
+      const staffOptions = staffList.map(s => `<option value="${escapeHtml(s.email)}" data-name="${escapeHtml(s.name)}">${escapeHtml(displayName(s.name))}</option>`).join('');
+      const periodOptions = getPeriodOptions();
+      const periodField = periodOptions
+        ? `<select id="decline-period" class="block w-full rounded border-gray-300 p-2 border bg-white focus:ring-ops-red focus:border-ops-red">${periodOptions}</select>`
+        : `<input type="text" id="decline-period" maxlength="100" placeholder="e.g. 10:00 AM – 11:00 AM" class="block w-full rounded border-gray-300 p-2 border focus:ring-ops-red focus:border-ops-red">`;
+
+      const html = `
+        <div class="flex border-b border-gray-200 mb-6">
+          <button onclick="switchDeclineTab('log')" id="tab-decline-log" class="flex-1 py-3 text-sm font-bold uppercase tracking-wide border-b-2 text-ops-red border-ops-red bg-red-50 focus:outline-none transition-colors">
+            <i class="fas fa-user-xmark mr-2"></i> Log a Decline
+          </button>
+          <button onclick="switchDeclineTab('list')" id="tab-decline-list" class="flex-1 py-3 text-sm font-bold uppercase tracking-wide border-b-2 border-transparent text-gray-500 hover:text-ops-red focus:outline-none transition-colors">
+            <i class="fas fa-list mr-2"></i> Declined Jobs
+          </button>
+        </div>
+
+        <div id="content-decline-log">
+          <form id="form-decline" onsubmit="return false;">
+            <div class="mb-4 bg-red-50 p-4 rounded-lg border border-red-100">
+              <label for="decline-teacher" class="block text-xs font-bold text-ops-red-dark uppercase tracking-wider mb-2">Teacher Who Declined</label>
+              <select id="decline-teacher" class="block w-full rounded border-gray-300 p-2 border bg-white focus:ring-ops-red focus:border-ops-red">
+                <option value="">-- Select Staff Member --</option>
+                ${staffOptions}
+              </select>
+            </div>
+
+            <div class="mb-4">
+              <label class="block text-xs font-bold text-ops-gray uppercase tracking-wider mb-2">Teacher Needing Coverage</label>
+              <div class="flex gap-2">
+                <select id="decline-covered-type" onchange="toggleDeclineCoveredInput(this.value)" class="w-1/3 rounded border-gray-300 p-2 border bg-gray-50 text-sm">
+                  <option value="Staff">Staff Member</option>
+                  <option value="Other">Other / Manual</option>
+                </select>
+                <div id="decline-covered-staff-container" class="w-2/3">
+                  <select id="decline-covered-staff" class="block w-full rounded border-gray-300 p-2 border">
+                    <option value="">-- Select Staff --</option>
+                    ${staffOptions}
+                  </select>
+                </div>
+                <div id="decline-covered-manual-container" class="w-2/3 hidden">
+                  <input type="text" id="decline-covered-manual" maxlength="200" placeholder="e.g. Activity Bus" class="block w-full rounded border-gray-300 p-2 border">
+                </div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-4 mb-4">
+              <div>
+                <label for="decline-date" class="block text-xs font-bold text-ops-gray uppercase tracking-wider mb-2">Date Declined</label>
+                <input type="date" id="decline-date" class="block w-full rounded border-gray-300 p-2 border focus:ring-ops-red focus:border-ops-red">
+              </div>
+              <div>
+                <label for="decline-period" class="block text-xs font-bold text-ops-gray uppercase tracking-wider mb-2">Period</label>
+                ${periodField}
+              </div>
+            </div>
+
+            <div class="mb-6">
+              <label for="decline-notes" class="block text-xs font-bold text-ops-gray uppercase tracking-wider mb-2">Notes (Optional)</label>
+              <textarea id="decline-notes" rows="2" maxlength="500" placeholder="Anything to remember about this decline" class="block w-full rounded border-gray-300 p-2 border focus:ring-ops-red focus:border-ops-red"></textarea>
+            </div>
+
+            <button type="button" id="decline-submit" onclick="submitDecline()" class="w-full bg-ops-red text-white font-bold py-3 px-4 rounded shadow-sm hover:bg-ops-red-dark transition uppercase tracking-wide">
+              <i class="fas fa-save mr-2"></i> Log Decline
+            </button>
+          </form>
+        </div>
+
+        <div id="content-decline-list" class="hidden">
+          <div id="decline-list"></div>
+        </div>
+      `;
+      showModal("Job Declined", html);
+      const dateInput = document.getElementById('decline-date');
+      if (dateInput) dateInput.value = new Date().toISOString().split('T')[0];
+    }
+
+    function switchDeclineTab(tab) {
+      const isLog = tab === 'log';
+      const logTab = document.getElementById('tab-decline-log');
+      const listTab = document.getElementById('tab-decline-list');
+      [[logTab, isLog], [listTab, !isLog]].forEach(([el, on]) => {
+        el.classList.toggle('text-ops-red', on);
+        el.classList.toggle('border-ops-red', on);
+        el.classList.toggle('bg-red-50', on);
+        el.classList.toggle('border-transparent', !on);
+        el.classList.toggle('text-gray-500', !on);
+      });
+      document.getElementById('content-decline-log').classList.toggle('hidden', !isLog);
+      document.getElementById('content-decline-list').classList.toggle('hidden', isLog);
+      if (!isLog) loadDeclinesLog();
+    }
+
+    function toggleDeclineCoveredInput(val) {
+      document.getElementById('decline-covered-staff-container').classList.toggle('hidden', val === 'Other');
+      document.getElementById('decline-covered-manual-container').classList.toggle('hidden', val !== 'Other');
+    }
+
+    function submitDecline() {
+      const teacherSelect = document.getElementById('decline-teacher');
+      const teacherEmail = teacherSelect.value;
+      if (!teacherEmail) { showToast("Please choose the teacher who declined.", "error"); return; }
+      const teacherName = teacherSelect.options[teacherSelect.selectedIndex].getAttribute('data-name') || '';
+
+      let coveredFor = '';
+      let coveredForEmail = '';
+      if (document.getElementById('decline-covered-type').value === 'Staff') {
+        const sel = document.getElementById('decline-covered-staff');
+        if (!sel.value) { showToast("Please choose who needed coverage.", "error"); return; }
+        coveredForEmail = sel.value;
+        coveredFor = sel.options[sel.selectedIndex].getAttribute('data-name') || '';
+      } else {
+        coveredFor = document.getElementById('decline-covered-manual').value.trim();
+        if (!coveredFor) { showToast("Please say who needed coverage.", "error"); return; }
+      }
+      if (coveredForEmail && coveredForEmail.toLowerCase() === teacherEmail.toLowerCase()) {
+        showToast("The teacher who declined can't be the one who needed coverage.", "error"); return;
+      }
+
+      const date = document.getElementById('decline-date').value;
+      if (!date) { showToast("Choose the date.", "error"); return; }
+      const period = document.getElementById('decline-period').value.trim();
+      if (!period) { showToast("Choose the period.", "error"); return; }
+
+      const btn = document.getElementById('decline-submit');
+      btn.disabled = true;
+      google.script.run.withSuccessHandler(() => {
+        btn.disabled = false;
+        showToast("Decline logged for " + displayName(teacherName) + ".", "success");
+        // Ready for the next one; the date stays.
+        teacherSelect.value = '';
+        document.getElementById('decline-covered-staff').value = '';
+        document.getElementById('decline-covered-manual').value = '';
+        document.getElementById('decline-notes').value = '';
+      }).withFailureHandler(err => {
+        btn.disabled = false;
+        showToast("Couldn't log the decline: " + (err.message || err), "error");
+      }).logDeclinedJob({
+        teacherEmail: teacherEmail,
+        teacherName: teacherName,
+        coveredFor: coveredFor,
+        coveredForEmail: coveredForEmail,
+        date: date,
+        period: period,
+        notes: document.getElementById('decline-notes').value.trim(),
+        building: STATE.building
+      });
+    }
+
+    // One table of declines. showTeacher is false inside a teacher's own staff detail.
+    function declineTableHtml(list, showTeacher) {
+      if (!list || list.length === 0) {
+        return '<div class="p-6 text-center text-gray-400 italic text-sm">No declined jobs logged.</div>';
+      }
+      const rows = list.map(d => `
+        <tr class="text-xs hover:bg-ops-gray-lightest">
+          <td class="px-3 py-2 font-medium text-ops-gray-dark whitespace-nowrap">${escapeHtml(d.date)}</td>
+          ${showTeacher ? `<td class="px-3 py-2 font-medium text-ops-gray-dark">${escapeHtml(displayName(d.teacherName))}</td>` : ''}
+          <td class="px-3 py-2">${escapeHtml(displayCoveredName(d.coveredFor))}</td>
+          <td class="px-3 py-2">${escapeHtml(d.periodLabel || d.period)}${requestNoteHtml(d.notes)}</td>
+          <td class="px-3 py-2 text-ops-gray">${escapeHtml(d.loggedByName)}${d.building ? ` <span class="text-[10px] font-bold uppercase text-ops-blue bg-ops-blue-lighter px-1.5 py-0.5 rounded">${escapeHtml(d.building)}</span>` : ''}</td>
+          <td class="px-3 py-2 text-center">
+            ${canActOnRequestBuilding(d.building) ? `<button data-id="${escapeHtml(d.id)}" data-name="${escapeHtml(d.teacherName)}" data-date="${escapeHtml(d.date)}" onclick="deleteDeclineEntry(this.dataset.id, this.dataset.name, this.dataset.date)" class="w-8 h-8 inline-flex items-center justify-center bg-ops-red-lighter text-ops-red rounded hover:bg-red-200 transition-colors" title="Remove"><span class="fas fa-trash"></span></button>` : ''}
+          </td>
+        </tr>`).join('');
+      return `
+        <div class="border border-ops-gray-lighter rounded-lg overflow-hidden shadow-sm overflow-x-auto">
+          <table class="min-w-full text-left text-sm">
+            <thead class="bg-ops-red text-white text-xs">
+              <tr>
+                <th class="px-3 py-2 font-semibold w-24">Date</th>
+                ${showTeacher ? '<th class="px-3 py-2 font-semibold">Declined By</th>' : ''}
+                <th class="px-3 py-2 font-semibold">Needed Coverage</th>
+                <th class="px-3 py-2 font-semibold">Period</th>
+                <th class="px-3 py-2 font-semibold">Logged By</th>
+                <th class="px-3 py-2 font-semibold w-16"></th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-ops-gray-lightest">${rows}</tbody>
+          </table>
+        </div>`;
+    }
+
+    function loadDeclinesLog() {
+      const container = document.getElementById('decline-list');
+      if (!container) return;
+      container.innerHTML = '<p class="text-sm text-gray-400 p-4">Loading declined jobs...</p>';
+      google.script.run.withSuccessHandler(list => {
+        list = list || [];
+        // Count per teacher, most declines first, so repeat declines stand out.
+        const counts = {};
+        list.forEach(d => {
+          const key = d.teacherEmail.toLowerCase();
+          counts[key] = counts[key] || { name: d.teacherName, n: 0 };
+          counts[key].n++;
+        });
+        const summary = Object.values(counts).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
+        const summaryHtml = summary.length ? `
+          <div class="flex flex-wrap gap-2 mb-4">
+            ${summary.map(c => `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-bold bg-ops-red-lighter text-ops-red-dark">${escapeHtml(displayName(c.name))} <span class="bg-white text-ops-red rounded px-1.5">${c.n}</span></span>`).join('')}
+          </div>` : '';
+        container.innerHTML = summaryHtml + declineTableHtml(list, true);
+      }).withFailureHandler(err => {
+        container.innerHTML = `<p class="text-sm text-ops-red p-4">Couldn't load declined jobs: ${escapeHtml(err.message || err)}</p>`;
+      }).getDeclines(STATE.building);
+    }
+
+    function loadStaffDeclines(email) {
+      const container = document.getElementById('staff-declines');
+      if (!container) return;
+      container.innerHTML = '<p class="text-xs text-gray-400">Loading declined jobs...</p>';
+      google.script.run.withSuccessHandler(list => {
+        const box = document.getElementById('staff-declines');
+        if (!box || box.dataset.email.toLowerCase() !== email.toLowerCase()) return;
+        list = list || [];
+        box.innerHTML = `
+          <h4 class="text-sm font-bold text-ops-red-dark mb-2"><i class="fas fa-user-xmark mr-1"></i> Declined Jobs (${list.length})</h4>
+          ${declineTableHtml(list, false)}`;
+      }).withFailureHandler(err => {
+        const box = document.getElementById('staff-declines');
+        if (box) box.innerHTML = `<p class="text-xs text-ops-red">Couldn't load declined jobs: ${escapeHtml(err.message || err)}</p>`;
+      }).getStaffDeclines(email);
+    }
+
+    function deleteDeclineEntry(id, name, date) {
+      // The confirm replaces the modal content, so note now which view to reopen.
+      const staffBox = document.getElementById('staff-declines');
+      const staffEmail = staffBox ? staffBox.dataset.email : '';
+      openConfirmModal(
+        "Remove Decline?",
+        `Remove the decline logged for <strong>${escapeHtml(displayName(name))}</strong> on ${escapeHtml(date)}?`,
+        () => {
+          showLoading(true);
+          google.script.run.withSuccessHandler(() => {
+            showLoading(false);
+            showToast("Decline removed.", "success");
+            if (staffEmail) {
+              const s = (STATE.user.staffData || []).find(x => x.email.toLowerCase() === staffEmail.toLowerCase());
+              openStaffDetail(staffEmail, s ? s.name : name);
+            } else {
+              openJobDeclinedModal();
+              switchDeclineTab('list');
+            }
+          }).withFailureHandler(err => {
+            showLoading(false);
+            showToast("Couldn't remove it: " + (err.message || err), "error");
+          }).deleteDecline(id);
+        },
+        "Remove",
+        "bg-ops-red hover:bg-ops-red-dark"
+      );
+    }
+
+    // Settings (Super Admin): which building admins have the Job Declined button.
+    function renderDeclineTrackingSettings() {
+      const container = document.getElementById('decline-tracking-list');
+      if (!container) return;
+      container.innerHTML = '<p class="text-sm text-gray-400">Loading admins...</p>';
+      google.script.run.withSuccessHandler(list => {
+        const box = document.getElementById('decline-tracking-list');
+        if (!box) return;
+        if (!list || list.length === 0) {
+          box.innerHTML = '<p class="text-sm text-gray-400">No building admins in the Staff Directory.</p>';
+          return;
+        }
+        box.innerHTML = list.map(a => `
+          <label class="flex items-center gap-3 py-2 border-b border-gray-100 cursor-pointer">
+            <input type="checkbox" name="decline-admin" value="${escapeHtml(a.email)}" ${a.enabled ? 'checked' : ''} class="rounded border-gray-300 text-ops-blue focus:ring-ops-blue">
+            <span>
+              <span class="text-sm font-medium text-ops-gray-dark">${escapeHtml(displayName(a.name))}</span>
+              <span class="text-xs text-gray-400 block">${escapeHtml(a.email)}${a.building ? ' &middot; ' + escapeHtml(a.building) : ''}</span>
+            </span>
+          </label>`).join('');
+      }).withFailureHandler(err => {
+        const box = document.getElementById('decline-tracking-list');
+        if (box) box.innerHTML = `<p class="text-sm text-ops-red">Failed to load: ${escapeHtml(err.message || err)}</p>`;
+      }).getDeclineTrackingSettings();
+    }
+
+    function saveDeclineTrackingSettings() {
+      const status = document.getElementById('decline-tracking-status');
+      const emails = Array.from(document.querySelectorAll('input[name="decline-admin"]:checked')).map(i => i.value);
+      google.script.run.withSuccessHandler(() => {
+        status.className = 'text-xs font-medium text-green-600';
+        status.textContent = 'Saved. Admins see the change the next time they open the app.';
+      }).withFailureHandler(err => {
+        status.className = 'text-xs font-medium text-ops-red';
+        status.textContent = String(err.message || err);
+      }).setDeclineTrackingAdmins(emails);
+    }
+
     function toggleEarnSubInput(val) {
       if(val === 'Other') {
         document.getElementById('earn-sub-staff-container').classList.add('hidden');
@@ -4856,6 +5178,8 @@
                         </table>
                          ${history.length === 0 ? '<div class="p-8 text-center text-gray-400 italic">No activity found.</div>' : ''}
                     </div>
+
+                    ${!isEmbedded && isAdmin && STATE.user.declineTracking ? `<div id="staff-declines" class="mt-6" data-email="${escapeHtml(email)}"></div>` : ''}
                  </div>
 
                  ${!isEmbedded && isAdmin ? `
@@ -4877,6 +5201,7 @@
             </div>`;
         } else {
            showModal(displayName(name), html, 'max-w-7xl');
+           if (isAdmin && STATE.user.declineTracking) loadStaffDeclines(email);
         }
 
       })[apiCall](email);

@@ -137,6 +137,12 @@ The application relies on four key sheets within the bound Google Spreadsheet:
    - **Teacher Email** blank = about the whole period (drawn at the top of the cell); set = about that person in that cell, drawn on their card. A note about someone not listed in the cell is drawn at the top with their name, so removing a teacher from a cell never hides a note. A sheet from before the column existed gains it on the next save, and its rows read as whole-period notes.
    - A teacher note must name a member of the building (`prepareScheduleNotes_`, checked before availability is touched, like `dayUpdates`) — **or someone already noted on that period**, so a note about a teacher archived since doesn't make the period impossible to save.
 
+7. **TST Declines** - Jobs a teacher turned down, logged by an admin (auto-created on the first decline)
+   - Columns: ID (A), Logged (B), Building (C), Logged By (D), Logged By Name (E), Teacher Email (F), Teacher Name (G), Covered For (H), Covered For Email (I), Date (J), Period (K), Notes (L). Indexes in `D_`.
+   - **Job Declined** button (next to Add Request) logs one; the modal's "Declined Jobs" tab lists the building's declines with a count per teacher, and an admin's staff detail shows that teacher's. A decline does not change any balance.
+   - **Off for building admins until a Super Admin turns it on for them** (Settings → Job Declined Tracking; `DECLINE_TRACKING_ADMINS` in Script Properties). Super Admins always have it; teachers never do (`canTrackDeclines_` checks role, not just the list), and nothing in a teacher's own history or View As includes declines. `getInitialData.declineTracking` drives the button; every endpoint (`logDeclinedJob`, `getDeclines`, `getStaffDeclines`, `deleteDecline`) re-checks on the server, plus the usual building scoping.
+   - This is an admin's record, not a teacher action. Don't add a decline button for teachers (see *Coverage Assignments*).
+
 ### Key Server Functions
 
 - **getInitialData()** - Authenticates user, determines role, returns initial app data

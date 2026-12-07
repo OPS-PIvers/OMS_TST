@@ -111,6 +111,8 @@ function getInitialData() {
     defaultBuilding: DEFAULT_BUILDING,
     authorizeUrl: authorizeUrl_(),
     preferences: userPreferences_(ctx.email),
+    // Off for building admins until a Super Admin turns it on; never for teachers.
+    declineTracking: canTrackDeclines_(ctx),
     // Same rule as getStaffDirectoryData: admins get the building's balances, a
     // teacher gets their own row plus a name/email roster, and anyone who isn't in
     // the directory gets nothing (the client shows them Access Denied).
@@ -6477,4 +6479,251 @@ function syncMissingSubmissions() {
   const msg = "Synced " + syncCount + " missing submissions.";
   Logger.log(msg);
   return msg;
+}
+
+// ===== Declined jobs =====
+// A building admin can log that a teacher turned down a TST coverage job, so the
+// decline sits on that teacher's record. It is an admin's note, not a teacher
+// action: teachers never see it and there is no decline button for them (that
+// path was removed on purpose, because an easy "no" was being used to opt out).
+//
+// The feature is off by default for building admins. A Super Admin turns it on
+// for named admins in Settings (DECLINE_TRACKING_ADMINS in Script Properties, a
+// JSON list of lowercased emails). Super Admins always have it. Every endpoint
+// below re-checks this on the server, so hiding the button is not the only gate.
+//
+// TST Declines (auto-created):
+//   A ID | B Logged | C Building | D Logged By | E Logged By Name |
+//   F Teacher Email | G Teacher Name | H Covered For | I Covered For Email |
+//   J Date | K Period | L Notes
+const DECLINES_SHEET_ = 'TST Declines';
+const DECLINES_HEADER_ = ['ID', 'Logged', 'Building', 'Logged By', 'Logged By Name',
+  'Teacher Email', 'Teacher Name', 'Covered For', 'Covered For Email', 'Date', 'Period', 'Notes'];
+const D_ = { id: 0, logged: 1, building: 2, byEmail: 3, byName: 4, teacherEmail: 5,
+  teacherName: 6, coveredFor: 7, coveredForEmail: 8, date: 9, period: 10, notes: 11 };
+const DECLINE_TRACKING_PROP_ = 'DECLINE_TRACKING_ADMINS';
+
+function declineTrackingAdmins_() {
+  const raw = PropertiesService.getScriptProperties().getProperty(DECLINE_TRACKING_PROP_);
+  if (!raw) return [];
+  try {
+    const list = JSON.parse(raw);
+    return Array.isArray(list)
+      ? list.map(e => (e || '').toString().trim().toLowerCase()).filter(Boolean)
+      : [];
+  } catch (e) {
+    return []; // A damaged value means nobody but Super Admins.
+  }
+}
+
+// Super Admins always; a building admin only once a Super Admin has turned it on
+// for them. Teachers never, whatever the setting says.
+function canTrackDeclines_(ctx) {
+  if (!ctx) return false;
+  if (ctx.isSuperAdmin) return true;
+  if (ctx.role !== 'Admin') return false;
+  return declineTrackingAdmins_().includes((ctx.email || '').toString().trim().toLowerCase());
+}
+
+function assertCanTrackDeclines_(ctx) {
+  if (!canTrackDeclines_(ctx)) throw new Error('Unauthorized: declined-job tracking is not turned on for you.');
+}
+
+function declinesSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(DECLINES_SHEET_);
+  if (!sheet) {
+    sheet = ss.insertSheet(DECLINES_SHEET_);
+    sheet.appendRow(DECLINES_HEADER_.slice());
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function declineFromRow_(row) {
+  const str = i => (row[i] == null ? '' : row[i]).toString();
+  const date = normDateKey_(row[D_.date]);
+  const building = str(D_.building) || DEFAULT_BUILDING;
+  const period = str(D_.period);
+  return {
+    id: str(D_.id),
+    logged: row[D_.logged] instanceof Date ? row[D_.logged].toISOString() : str(D_.logged),
+    building: building,
+    loggedBy: str(D_.byEmail),
+    loggedByName: str(D_.byName),
+    teacherEmail: str(D_.teacherEmail),
+    teacherName: str(D_.teacherName),
+    coveredFor: str(D_.coveredFor),
+    coveredForEmail: str(D_.coveredForEmail),
+    date: date,
+    period: period,
+    periodLabel: period ? periodDisplay_(building, period, date) : '',
+    notes: str(D_.notes)
+  };
+}
+
+function declineRows_(filter) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(DECLINES_SHEET_);
+  if (!sheet || sheet.getLastRow() < 2) return [];
+  const values = sheet.getDataRange().getValues();
+  values.shift();
+  return values
+    .filter(r => r[D_.id])
+    .map(declineFromRow_)
+    .filter(filter || (() => true))
+    .sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.logged || '').localeCompare(a.logged || ''));
+}
+
+/**
+ * Logs that a teacher declined a coverage job.
+ * payload: { teacherEmail, teacherName, date, period, coveredFor, coveredForEmail,
+ *            notes, building }
+ * teacherEmail is the person who declined; coveredFor is who needed the coverage
+ * (a staff member, or free text such as "Activity Bus" with no email).
+ */
+function logDeclinedJob(payload) {
+  const ctx = getUserContext();
+  assertCanTrackDeclines_(ctx);
+  const p = payload || {};
+
+  const teacherEmail = (p.teacherEmail || '').toString().trim();
+  if (!teacherEmail) throw new Error('Please choose the teacher who declined.');
+  const coveredForEmail = (p.coveredForEmail || '').toString().trim();
+  const managed = [teacherEmail];
+  if (coveredForEmail) managed.push(coveredForEmail);
+  assertCanManageStaffEmails_(ctx, managed);
+
+  const building = allowedBuildingFor_(ctx, p.building);
+  if (!building) throw new Error('You can only log declines for your own building(s).');
+
+  const date = normDateKey_(p.date);
+  if (!parseYmd_(date)) throw new Error('A valid date is required.');
+  const period = (p.period || '').toString().trim();
+  if (!period) throw new Error('A period is required.');
+  const coveredFor = (p.coveredFor || '').toString().trim().slice(0, 200);
+  if (!coveredFor) throw new Error('Please say who needed coverage.');
+  if (coveredForEmail && coveredForEmail.toLowerCase() === teacherEmail.toLowerCase()) {
+    throw new Error('The teacher who declined cannot be the one who needed coverage.');
+  }
+
+  // Names come from the directory rather than the client.
+  const staff = getStaffSheet_();
+  const idx = getStaffIndices_(staff);
+  const all = staff.getDataRange().getValues();
+  const teacherRow = findStaffRowByEmail_(all, idx.email, teacherEmail);
+  const teacherName = teacherRow > -1 ? all[teacherRow][idx.name].toString() : teacherEmail;
+  const canonicalEmail = teacherRow > -1 ? all[teacherRow][idx.email].toString().trim() : teacherEmail;
+
+  const row = new Array(DECLINES_HEADER_.length).fill('');
+  row[D_.id] = Utilities.getUuid();
+  row[D_.logged] = new Date();
+  row[D_.building] = building;
+  row[D_.byEmail] = ctx.email;
+  row[D_.byName] = ctx.name || ctx.email;
+  row[D_.teacherEmail] = canonicalEmail;
+  row[D_.teacherName] = teacherName;
+  row[D_.coveredFor] = coveredFor;
+  row[D_.coveredForEmail] = coveredForEmail;
+  row[D_.date] = date; // read back through normDateKey_, like TST Assignments
+  row[D_.period] = period;
+  row[D_.notes] = cleanRequestNote_(p.notes);
+
+  const sheet = declinesSheet_();
+  sheet.getRange(sheet.getLastRow() + 1, 1, 1, row.length).setValues([row]);
+  return { logged: true, id: row[D_.id], name: teacherName };
+}
+
+/** The building's declines, newest first. Same building rule as the queues. */
+function getDeclines(buildingFilter) {
+  const ctx = getUserContext();
+  assertCanTrackDeclines_(ctx);
+  const building = allowedBuildingFor_(ctx, buildingFilter) || ctx.building;
+  return declineRows_(d => d.building === building);
+}
+
+/**
+ * One teacher's declines, for their staff detail. Limited to the buildings the
+ * caller administers (Super Admins: all), like the request rows in that view.
+ */
+function getStaffDeclines(email) {
+  const ctx = getUserContext();
+  assertCanTrackDeclines_(ctx);
+  const target = (email || '').toString().trim().toLowerCase();
+  if (!target) throw new Error('A staff email is required.');
+  assertCanManageStaffEmails_(ctx, [target]);
+  return declineRows_(d => d.teacherEmail.toLowerCase() === target &&
+    (ctx.isSuperAdmin || ctx.buildings.includes(d.building)));
+}
+
+/** Removes a decline logged by mistake. */
+function deleteDecline(id) {
+  const ctx = getUserContext();
+  assertCanTrackDeclines_(ctx);
+  const target = (id || '').toString().trim();
+  if (!target) throw new Error('Decline not found.');
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(DECLINES_SHEET_);
+  if (!sheet) throw new Error('Decline not found.');
+  const values = sheet.getDataRange().getValues();
+  for (let i = values.length - 1; i >= 1; i--) {
+    if ((values[i][D_.id] || '').toString() !== target) continue;
+    const building = (values[i][D_.building] || DEFAULT_BUILDING).toString().trim();
+    if (!ctx.isSuperAdmin && !ctx.buildings.includes(building)) {
+      throw new Error('You can only remove declines for your own building(s).');
+    }
+    sheet.deleteRow(i + 1);
+    return true;
+  }
+  throw new Error('Decline not found. It may have already been removed.');
+}
+
+/**
+ * Super Admin only. Every building admin in the directory, with whether
+ * declined-job tracking is on for them.
+ */
+function getDeclineTrackingSettings() {
+  const ctx = getUserContext();
+  if (!ctx.isSuperAdmin) throw new Error('Unauthorized: Super Admin access required.');
+  const enabled = declineTrackingAdmins_();
+  const sheet = getStaffSheet_();
+  const idx = getStaffIndices_(sheet);
+  const all = sheet.getDataRange().getValues();
+  all.shift();
+  return all
+    .filter(r => (r[idx.role] || '').toString().trim() === 'Admin' && r[idx.email])
+    .map(r => {
+      const email = r[idx.email].toString().trim();
+      return {
+        name: (r[idx.name] || '').toString(),
+        email: email,
+        building: (r[idx.building] || '').toString(),
+        enabled: enabled.includes(email.toLowerCase())
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * Super Admin only. Replaces the list of building admins who can log declines.
+ * Each email must belong to an Admin in the directory.
+ */
+function setDeclineTrackingAdmins(emails) {
+  const ctx = getUserContext();
+  if (!ctx.isSuperAdmin) throw new Error('Unauthorized: Super Admin access required.');
+  if (!Array.isArray(emails)) throw new Error('A list of admins is required.');
+
+  const sheet = getStaffSheet_();
+  const idx = getStaffIndices_(sheet);
+  const all = sheet.getDataRange().getValues();
+  const list = [];
+  emails.forEach(e => {
+    const email = (e || '').toString().trim().toLowerCase();
+    if (!email || list.includes(email)) return;
+    const i = findStaffRowByEmail_(all, idx.email, email);
+    if (i === -1 || (all[i][idx.role] || '').toString().trim() !== 'Admin') {
+      throw new Error(e + ' is not a building admin in the Staff Directory.');
+    }
+    list.push(email);
+  });
+  PropertiesService.getScriptProperties().setProperty(DECLINE_TRACKING_PROP_, JSON.stringify(list));
+  return list;
 }
