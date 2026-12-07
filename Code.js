@@ -6655,6 +6655,24 @@ function getStaffDeclines(email) {
     (ctx.isSuperAdmin || ctx.buildings.includes(d.building)));
 }
 
+/**
+ * A teacher's own declines, for My Report. Read-only, and whatever the tracking
+ * setting: a teacher can always see what was logged against them. Self or an admin
+ * who manages them (View As). Notes and who logged it are the admin's and are left
+ * out, like request notes.
+ */
+function getMyDeclines(email) {
+  assertSelfOrManagerOf_(email);
+  const target = (email || '').toString().trim().toLowerCase();
+  return declineRows_(d => d.teacherEmail.toLowerCase() === target).map(d => ({
+    date: d.date,
+    coveredFor: d.coveredFor,
+    period: d.period,
+    periodLabel: d.periodLabel,
+    building: d.building
+  }));
+}
+
 /** Removes a decline logged by mistake. */
 function deleteDecline(id) {
   const ctx = getUserContext();

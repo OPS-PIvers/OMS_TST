@@ -4877,6 +4877,36 @@
       }).getDeclines(STATE.building);
     }
 
+    // A teacher's own declines on My Report: read-only, and only drawn when there
+    // are some. There is no way for a teacher to log or remove one.
+    function loadMyDeclines(email) {
+      google.script.run.withSuccessHandler(list => {
+        const box = document.getElementById('my-declines');
+        if (!box || box.dataset.email.toLowerCase() !== email.toLowerCase() || !list || list.length === 0) return;
+        const rows = list.map(d => `
+          <tr class="text-xs">
+            <td class="px-3 py-2 font-medium text-ops-gray-dark whitespace-nowrap">${escapeHtml(d.date)}</td>
+            <td class="px-3 py-2">${escapeHtml(displayCoveredName(d.coveredFor))}</td>
+            <td class="px-3 py-2">${escapeHtml(d.periodLabel || d.period)}</td>
+          </tr>`).join('');
+        box.innerHTML = `
+          <h4 class="text-sm font-bold text-ops-red-dark mb-2"><i class="fas fa-user-xmark mr-1"></i> Declined Jobs (${list.length})</h4>
+          <div class="border border-ops-gray-lighter rounded-lg overflow-hidden shadow-sm overflow-x-auto">
+            <table class="min-w-full text-left text-sm">
+              <thead class="bg-ops-red text-white text-xs">
+                <tr>
+                  <th class="px-3 py-2 font-semibold w-24">Date</th>
+                  <th class="px-3 py-2 font-semibold">Needed Coverage</th>
+                  <th class="px-3 py-2 font-semibold">Period</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-ops-gray-lightest">${rows}</tbody>
+            </table>
+          </div>`;
+        box.classList.remove('hidden');
+      }).withFailureHandler(() => {}).getMyDeclines(email);
+    }
+
     function loadStaffDeclines(email) {
       const container = document.getElementById('staff-declines');
       if (!container) return;
@@ -5198,7 +5228,9 @@
             <div class="bg-white p-8 shadow-lg rounded-lg max-w-5xl mx-auto border border-gray-200">
               <h2 class="text-2xl font-bold text-ops-blue-dark mb-6">My TST Summary</h2>
               ${html}
+              <div id="my-declines" class="mt-6 hidden" data-email="${escapeHtml(email)}"></div>
             </div>`;
+          loadMyDeclines(email);
         } else {
            showModal(displayName(name), html, 'max-w-7xl');
            if (isAdmin && STATE.user.declineTracking) loadStaffDeclines(email);

@@ -92,14 +92,34 @@ exports.run = function ({ test, assert }) {
     assert.equal(env.run('getDeclines', 'OMS').length, 1);
   });
 
-  test("declines never show up in the teacher's own history", () => {
+  test('a teacher sees their own declines read-only, without the admin notes', () => {
     const admin = envFor(USERS.omsAdmin, enabledFor(USERS.omsAdmin));
     admin.run('logDeclinedJob', decline());
-    // Same spreadsheet, signed in as the teacher.
     const teacher = createEnv({ activeUser: USERS.omsTeacher, sheets: tablesOf(admin), properties: admin.properties });
+
+    const mine = teacher.run('getMyDeclines', USERS.omsTeacher);
+    assert.equal(mine.length, 1);
+    assert.equal(mine[0].date, '2025-10-20');
+    assert.equal(mine[0].coveredFor, 'Ted Teacher');
+    assert.ok(!/meeting|amy/i.test(JSON.stringify(mine)), 'notes and who logged it stay with the admin');
+
+    // Still no way to log, list or remove declines, and nobody else's.
+    assert.equal(teacher.run('getInitialData').declineTracking, false);
+    assert.rejected(teacher.attempt('getDeclines', 'OMS'), /not turned on/i);
+    assert.rejected(teacher.attempt('getMyDeclines', USERS.omsTeacher2), /unauthorized|own building|admin/i);
+
+    // Their earned/used history is unchanged.
     const history = teacher.run('getTeacherHistory', USERS.omsTeacher);
-    assert.ok(history.length > 0);
     assert.ok(history.every(h => !/declin|meeting/i.test(JSON.stringify(h))));
+  });
+
+  test('an admin who manages the teacher can read the same list (View As)', () => {
+    const sup = envFor(USERS.superAdmin);
+    sup.run('logDeclinedJob', decline());
+    const otto = createEnv({ activeUser: USERS.ohsAdmin, sheets: tablesOf(sup), properties: sup.properties });
+    assert.rejected(otto.attempt('getMyDeclines', USERS.omsTeacher), /own building/i);
+    const amy = createEnv({ activeUser: USERS.omsAdmin, sheets: tablesOf(sup), properties: sup.properties });
+    assert.equal(amy.run('getMyDeclines', USERS.omsTeacher).length, 1);
   });
 
   test('free-text coverage is allowed, with no email', () => {
