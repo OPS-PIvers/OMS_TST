@@ -152,6 +152,7 @@ The application relies on four key sheets within the bound Google Spreadsheet:
 - **approveEarnedRow(rowIndex, emailData)** - Approve earned request, optionally send email
 - **denyEarnedRow(rowIndex, emailData)** - Deny earned request with reason
 - **submitEarned(formObj) / submitUsage(formObj)** - Create new requests
+- **processBatch(queue, options)** - Add TST Requests (Batch), admin only. `options.notify` (the modal's "Email each staff member" box, on by default) queues one email per staff member listing what was added for them (`sendAddedRequestEmails_`), sent as the building's admin. Requests that weren't added (duplicates, failures) are left out, and request notes never go in it. Before this, Add Request emailed no one, and batch approve still doesn't
 - **batch* functions** - Process multiple actions at once (batchApproveEarned, batchDenyEarned, etc.)
 - **sendStatusEmail(email, name)** - Generate and send TST report email
 - **assignCoverage(payload)** - Assign coverage: writes the TST Assignments row, then queues three emails (the person covering, the person being covered for, the admin's record copy)

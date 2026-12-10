@@ -4452,6 +4452,11 @@
           
         </div>
 
+        <label class="flex items-center gap-2 mt-6 text-sm text-ops-gray-dark cursor-pointer">
+          <input type="checkbox" id="admin-request-notify" checked class="rounded border-gray-300 text-ops-blue focus:ring-ops-blue">
+          Email each staff member about the requests added for them
+        </label>
+
         <!-- Queue Section (Hidden by default) -->
         <div id="queue-container" class="hidden mt-6 pt-6 border-t border-gray-200">
            <div class="flex justify-between items-center mb-3">
@@ -4620,6 +4625,8 @@
       if (STATE.requestQueue.length === 0) return;
       
       const queue = [...STATE.requestQueue]; // Copy
+      const notifyBox = document.getElementById('admin-request-notify');
+      const notify = !notifyBox || notifyBox.checked;
       showLoading(true);
 
       google.script.run.withSuccessHandler(() => {
@@ -4631,11 +4638,11 @@
         loadAdminUsed();
         
         // Simple Toast/Alert
-        showToast(`Successfully processed ${queue.length} requests.`, "success");
+        showToast(`Successfully processed ${queue.length} requests.` + (notify ? ' Staff will be emailed.' : ''), "success");
       }).withFailureHandler(err => {
          showLoading(false);
          showToast("Error processing batch: " + err, "error");
-      }).processBatch(queue);
+      }).processBatch(queue, { notify: notify });
     }
 
     function switchAdminModalTab(tab) {

@@ -2915,7 +2915,8 @@ function submitEarned_(formObj) {
 
   // 2. Process submission immediately (Decoupled from Form Trigger)
   // This ensures script-initiated submissions appear in the app.
-  processEarnedSubmission_({
+  // false when the same email + date + period is already on file (nothing added).
+  return processEarnedSubmission_({
     email: formObj.email,
     subbedFor: subbedForName,
     otherText: otherText,
@@ -2925,9 +2926,7 @@ function submitEarned_(formObj) {
     amountDecimal: formObj.amountDecimal,
     building: formObj.building,
     notes: formObj.notes
-  });
-  
-  return true;
+  }) !== false;
 }
 
 /**
@@ -2976,32 +2975,99 @@ function adminSubmitRequest(data) {
 }
 
 /**
- * Batch Process: Handles a queue of mixed requests.
+ * Batch Process: Handles a queue of mixed requests (Add TST Requests).
+ * options.notify emails each staff member one summary of what was added for them,
+ * through the queue, so it goes out as the building's admin. A request that was
+ * not added (a duplicate, or one that failed) is left out of the email.
  */
-function processBatch(queue) {
+function processBatch(queue, options) {
   if (!Array.isArray(queue) || queue.length === 0) return;
 
   // Admin only. Authorize every target up front so one out-of-building person
   // rejects the whole batch instead of partially applying it.
+  const ctx = getUserContext();
   const targets = queue
     .filter(item => item && (item.type === 'earned' || item.type === 'used'))
     .map(item => (item.payload && item.payload.email) || '');
-  assertCanManageStaffEmails_(getUserContext(), targets);
+  assertCanManageStaffEmails_(ctx, targets);
 
+  const added = [];
   queue.forEach(item => {
     try {
       if (item.type === 'earned') {
-        submitEarned_(item.payload);
+        if (submitEarned_(item.payload)) added.push(item);
       } else if (item.type === 'used') {
-        submitUsage_(item.payload);
+        if (submitUsage_(item.payload)) added.push(item);
       }
     } catch (e) {
       console.error("Error processing batch item:", item, e);
       // We continue processing others even if one fails
     }
   });
-  
+
+  if (options && options.notify && added.length) {
+    try {
+      sendAddedRequestEmails_(ctx, added);
+    } catch (e) {
+      // The requests are saved; a mail problem must not read as a failed batch.
+      console.error('Add Request emails could not be queued:', e);
+    }
+  }
+
   return true;
+}
+
+/**
+ * One email per staff member listing the requests an admin added for them in
+ * Add TST Requests. Notes stay out: they are the admin's, never shown to teachers.
+ */
+function sendAddedRequestEmails_(ctx, items) {
+  const building = ctx.building || DEFAULT_BUILDING;
+  const buildingName = buildingNameFor_(building);
+  const adminName = ctx.name || ctx.email;
+  const opts = { buildingCode: building };
+  const staffDir = staffDirectoryData_();
+
+  const byEmail = {};
+  items.forEach(item => {
+    const email = (item.payload.email || '').toString().trim();
+    if (!email) return;
+    const key = email.toLowerCase();
+    (byEmail[key] = byEmail[key] || { email: email, earned: [], used: [] })[item.type].push(item.payload);
+  });
+
+  Object.keys(byEmail).forEach(key => {
+    const group = byEmail[key];
+    const staff = staffDir.find(s => (s.email || '').toLowerCase() === key);
+    const name = staff ? staff.name : (group.used[0] && group.used[0].name) || '';
+    const hrs = h => (Number(h) === 1 ? '1 hr' : Number(h) + ' hrs');
+
+    const earnedBoxes = group.earned.map(p => detailsBox_([
+      ['Earned', '+' + hrs(p.amountDecimal)],
+      ['Date', longDate_(p.date)],
+      ['Period', periodDisplay_(p.building || building, p.period, p.date)],
+      ['Covering For', p.subbedForName]
+    ])).join('');
+    const usedBoxes = group.used.map(p => detailsBox_([
+      ['Used', '-' + hrs(p.amount)],
+      ['Date', longDate_(p.date)]
+    ])).join('');
+
+    const count = group.earned.length + group.used.length;
+    const body =
+      (name ? `<p>Hello <strong>${escapeHtml_(name)}</strong>,</p>` : '') +
+      `<p><strong>${escapeHtml_(adminName)}</strong> added ${count === 1 ? 'a TST request' : count + ' TST requests'} for you. ` +
+      `${count === 1 ? 'It counts' : 'They count'} toward your balance once approved.</p>` +
+      earnedBoxes + usedBoxes +
+      `<p style="font-size: 13px; color: #6b7280;">If something here looks wrong, contact ${escapeHtml_(adminName)}.</p>`;
+
+    const first = group.earned[0] || group.used[0];
+    const subject = count === 1
+      ? 'TST Request Added: ' + shortDate_(first.date)
+      : 'TST Requests Added (' + count + ')';
+
+    sendStyledEmail_(group.email, subject, 'TST Request Added for You', body, 'View My TST', buildingName, opts);
+  });
 }
 
 /**
