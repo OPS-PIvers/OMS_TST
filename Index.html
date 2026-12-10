@@ -4469,7 +4469,11 @@
           
         </div>
 
-        ${STATE.user.addRequestEmails ? `<p class="mt-6 text-xs text-ops-gray"><i class="far fa-envelope mr-1"></i>Each staff member will get an email listing the requests added for them.</p>` : ''}
+        ${STATE.user.addRequestEmails ? `
+        <label class="flex items-center gap-2 mt-6 text-sm text-ops-gray-dark cursor-pointer">
+          <input type="checkbox" id="admin-request-notify" checked class="rounded border-gray-300 text-ops-blue focus:ring-ops-blue">
+          Email each staff member about the requests added for them
+        </label>` : ''}
 
         <!-- Queue Section (Hidden by default) -->
         <div id="queue-container" class="hidden mt-6 pt-6 border-t border-gray-200">
@@ -4639,7 +4643,8 @@
       if (STATE.requestQueue.length === 0) return;
       
       const queue = [...STATE.requestQueue]; // Copy
-      const notify = !!STATE.user.addRequestEmails;
+      const notifyBox = document.getElementById('admin-request-notify');
+      const notify = !!(STATE.user.addRequestEmails && notifyBox && notifyBox.checked);
       showLoading(true);
 
       google.script.run.withSuccessHandler(() => {
@@ -4655,7 +4660,7 @@
       }).withFailureHandler(err => {
          showLoading(false);
          showToast("Error processing batch: " + err, "error");
-      }).processBatch(queue);
+      }).processBatch(queue, { notify: notify });
     }
 
     function switchAdminModalTab(tab) {
