@@ -181,7 +181,7 @@ function getViewAsData(targetEmail, building) {
  * what is stored or what goes out in email.
  */
 const USER_PREFS_PREFIX_ = 'PREFS_';
-const USER_PREF_DEFAULTS_ = { nameOrder: 'first' };
+const USER_PREF_DEFAULTS_ = { nameOrder: 'first', emailOnAddRequest: false };
 const NAME_ORDERS_ = ['first', 'last'];
 
 function userPreferences_(email) {
@@ -193,6 +193,7 @@ function userPreferences_(email) {
   try {
     const stored = JSON.parse(raw);
     if (stored && NAME_ORDERS_.includes(stored.nameOrder)) prefs.nameOrder = stored.nameOrder;
+    if (stored && typeof stored.emailOnAddRequest === 'boolean') prefs.emailOnAddRequest = stored.emailOnAddRequest;
   } catch (e) {
     // A damaged entry just means the defaults.
   }
@@ -213,6 +214,11 @@ function saveMyPreferences(prefs) {
   if (incoming.nameOrder !== undefined) {
     if (!NAME_ORDERS_.includes(incoming.nameOrder)) throw new Error('Unknown name order.');
     current.nameOrder = incoming.nameOrder;
+  }
+  // Add TST Requests' "Email each staff member" box: each admin's own last choice.
+  if (incoming.emailOnAddRequest !== undefined) {
+    if (typeof incoming.emailOnAddRequest !== 'boolean') throw new Error('emailOnAddRequest must be true or false.');
+    current.emailOnAddRequest = incoming.emailOnAddRequest;
   }
   PropertiesService.getScriptProperties().setProperty(
     USER_PREFS_PREFIX_ + ctx.email.toString().trim().toLowerCase(), JSON.stringify(current));

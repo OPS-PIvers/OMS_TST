@@ -382,7 +382,7 @@
       config: null,   // Loaded from server
       defaultBuilding: 'OMS', // Fallback until loaded
       sortOption: 'first_name', // Global sorting preference
-      prefs: { nameOrder: 'first' }, // The signed-in person's own display preferences (kept through View As)
+      prefs: { nameOrder: 'first', emailOnAddRequest: false }, // The signed-in person's own display preferences (kept through View As)
       editMode: { carryOver: false, paidOut: false },
       pendingUpdates: {},
       manageMode: false,   // Staff add/edit/archive controls
@@ -516,7 +516,7 @@
       STATE.authorizeUrl = data.authorizeUrl || '';
       STATE.defaultBuilding = data.defaultBuilding || 'OMS';
       STATE.building = data.building || STATE.defaultBuilding;
-      STATE.prefs = Object.assign({ nameOrder: 'first' }, data.preferences || {});
+      STATE.prefs = Object.assign({ nameOrder: 'first', emailOnAddRequest: false }, data.preferences || {});
       // Lists read in the order the names are shown.
       STATE.sortOption = nameIsLastFirst() ? 'last_name' : 'first_name';
 
@@ -4453,7 +4453,7 @@
         </div>
 
         <label class="flex items-center gap-2 mt-6 text-sm text-ops-gray-dark cursor-pointer">
-          <input type="checkbox" id="admin-request-notify" checked class="rounded border-gray-300 text-ops-blue focus:ring-ops-blue">
+          <input type="checkbox" id="admin-request-notify" ${STATE.prefs && STATE.prefs.emailOnAddRequest ? 'checked' : ''} class="rounded border-gray-300 text-ops-blue focus:ring-ops-blue">
           Email each staff member about the requests added for them
         </label>
 
@@ -4626,7 +4626,12 @@
       
       const queue = [...STATE.requestQueue]; // Copy
       const notifyBox = document.getElementById('admin-request-notify');
-      const notify = !notifyBox || notifyBox.checked;
+      const notify = !!(notifyBox && notifyBox.checked);
+      // Remember this admin's choice, so the box opens the same way next time.
+      if (notifyBox && notify !== !!STATE.prefs.emailOnAddRequest) {
+        STATE.prefs.emailOnAddRequest = notify;
+        google.script.run.withFailureHandler(() => {}).saveMyPreferences({ emailOnAddRequest: notify });
+      }
       showLoading(true);
 
       google.script.run.withSuccessHandler(() => {
