@@ -2978,12 +2978,13 @@ function adminSubmitRequest(data) {
 
 /**
  * Batch Process: Handles a queue of mixed requests (Add TST Requests).
- * For an admin a Super Admin has turned Add Request emails on for, each staff
- * member gets one summary of what was added for them, through the queue, so it
+ * For an admin a Super Admin has turned Add Request emails on for, the modal
+ * shows an "Email each staff member" box (ticked by default); when it is ticked
+ * (options.notify), each staff member gets one summary of what was added for them, through the queue, so it
  * goes out as the building's admin. A request that was not added (a duplicate, or
  * one that failed) is left out of the email.
  */
-function processBatch(queue) {
+function processBatch(queue, options) {
   if (!Array.isArray(queue) || queue.length === 0) return;
 
   // Admin only. Authorize every target up front so one out-of-building person
@@ -3008,7 +3009,7 @@ function processBatch(queue) {
     }
   });
 
-  if (added.length && addRequestEmailsOn_(ctx)) {
+  if (added.length && options && options.notify === true && addRequestEmailsOn_(ctx)) {
     try {
       sendAddedRequestEmails_(ctx, added);
     } catch (e) {

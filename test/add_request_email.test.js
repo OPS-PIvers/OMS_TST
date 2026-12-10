@@ -46,7 +46,7 @@ exports.run = function ({ test, assert }) {
 
   test('when turned on, the staff member is emailed what was added', () => {
     const env = enabledEnv();
-    env.run('processBatch', [earnedItem({ notes: 'private admin note' })]);
+    env.run('processBatch', [earnedItem({ notes: 'private admin note' })], { notify: true });
     const mail = queued(env);
     assert.equal(mail.length, 1);
     assert.equal(mail[0].recipient, USERS.omsTeacher2);
@@ -58,7 +58,7 @@ exports.run = function ({ test, assert }) {
 
   test('several requests for one person make one email', () => {
     const env = enabledEnv();
-    env.run('processBatch', [earnedItem(), earnedItem({ period: 'Period 4 - 10:44 - 11:31' }), usedItem()]);
+    env.run('processBatch', [earnedItem(), earnedItem({ period: 'Period 4 - 10:44 - 11:31' }), usedItem()], { notify: true });
     const mail = queued(env);
     assert.equal(mail.length, 1);
     assert.ok(/3 TST requests/.test(mail[0].body));
@@ -68,7 +68,14 @@ exports.run = function ({ test, assert }) {
   test('a duplicate that was not added is not emailed about', () => {
     const env = enabledEnv();
     // Ted already has Period 3 on 2025-09-15 pending in the fixtures.
-    env.run('processBatch', [earnedItem({ date: '2025-09-15', period: 'Period 3 - 9:52 - 10:39' })]);
+    env.run('processBatch', [earnedItem({ date: '2025-09-15', period: 'Period 3 - 9:52 - 10:39' })], { notify: true });
+    assert.equal(queued(env).length, 0);
+  });
+
+  test('an enabled admin who unticks the box sends nothing', () => {
+    const env = enabledEnv();
+    env.run('processBatch', [earnedItem(), usedItem()], { notify: false });
+    env.run('processBatch', [earnedItem({ date: '2025-10-22' })]);
     assert.equal(queued(env).length, 0);
   });
 
