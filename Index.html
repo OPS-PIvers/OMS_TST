@@ -971,6 +971,21 @@
          </div>
        ` : '';
 
+       // Super Admins choose which admins' Add TST Requests email the staff member.
+       const addRequestEmailSection = isSuper ? `
+         <div class="mt-2 mb-8">
+            <h4 class="text-sm font-bold text-ops-blue-dark border-b border-gray-200 pb-2 mb-4">Add Request Emails</h4>
+            <p class="text-xs text-gray-500 mb-3">When an admin checked here adds TST requests, each staff member gets an email listing what was added for them. Off for everyone else.</p>
+            <div id="add-request-email-list"></div>
+            <div class="flex items-center gap-3 mt-3">
+               <button type="button" onclick="saveAddRequestEmailSettings()" class="text-xs font-bold text-ops-blue hover:text-ops-blue-dark uppercase tracking-wide flex items-center">
+                  <i class="fas fa-save mr-1"></i> Save Admins
+               </button>
+               <span id="add-request-email-status" class="text-xs text-ops-gray"></span>
+            </div>
+         </div>
+       ` : '';
+
        const html = `
          <div class="flex flex-col h-full max-h-[80vh]">
             ${selectorHtml}
@@ -1138,6 +1153,7 @@
 
               </form>
               ${declineSection}
+              ${addRequestEmailSection}
               ${archivedSection}
             </div>
 
@@ -1154,6 +1170,7 @@
        if (isSuper) {
           renderArchivedStaffList();
           renderDeclineTrackingSettings();
+          renderAddRequestEmailSettings();
        }
     }
 
@@ -4452,6 +4469,8 @@
           
         </div>
 
+        ${STATE.user.addRequestEmails ? `<p class="mt-6 text-xs text-ops-gray"><i class="far fa-envelope mr-1"></i>Each staff member will get an email listing the requests added for them.</p>` : ''}
+
         <!-- Queue Section (Hidden by default) -->
         <div id="queue-container" class="hidden mt-6 pt-6 border-t border-gray-200">
            <div class="flex justify-between items-center mb-3">
@@ -4620,6 +4639,7 @@
       if (STATE.requestQueue.length === 0) return;
       
       const queue = [...STATE.requestQueue]; // Copy
+      const notify = !!STATE.user.addRequestEmails;
       showLoading(true);
 
       google.script.run.withSuccessHandler(() => {
@@ -4631,7 +4651,7 @@
         loadAdminUsed();
         
         // Simple Toast/Alert
-        showToast(`Successfully processed ${queue.length} requests.`, "success");
+        showToast(`Successfully processed ${queue.length} requests.` + (notify ? ' Staff will be emailed.' : ''), "success");
       }).withFailureHandler(err => {
          showLoading(false);
          showToast("Error processing batch: " + err, "error");
@@ -4989,6 +5009,44 @@
         status.className = 'text-xs font-medium text-ops-red';
         status.textContent = String(err.message || err);
       }).setDeclineTrackingAdmins(emails);
+    }
+
+    // Settings (Super Admin): which admins' Add TST Requests email the staff member.
+    function renderAddRequestEmailSettings() {
+      const container = document.getElementById('add-request-email-list');
+      if (!container) return;
+      container.innerHTML = '<p class="text-sm text-gray-400">Loading admins...</p>';
+      google.script.run.withSuccessHandler(list => {
+        const box = document.getElementById('add-request-email-list');
+        if (!box) return;
+        if (!list || list.length === 0) {
+          box.innerHTML = '<p class="text-sm text-gray-400">No admins in the Staff Directory.</p>';
+          return;
+        }
+        box.innerHTML = list.map(a => `
+          <label class="flex items-center gap-3 py-2 border-b border-gray-100 cursor-pointer">
+            <input type="checkbox" name="add-request-email-admin" value="${escapeHtml(a.email)}" ${a.enabled ? 'checked' : ''} class="rounded border-gray-300 text-ops-blue focus:ring-ops-blue">
+            <span>
+              <span class="text-sm font-medium text-ops-gray-dark">${escapeHtml(displayName(a.name))}</span>
+              <span class="text-xs text-gray-400 block">${escapeHtml(a.email)}${a.building ? ' &middot; ' + escapeHtml(a.building) : ''}</span>
+            </span>
+          </label>`).join('');
+      }).withFailureHandler(err => {
+        const box = document.getElementById('add-request-email-list');
+        if (box) box.innerHTML = `<p class="text-sm text-ops-red">Failed to load: ${escapeHtml(err.message || err)}</p>`;
+      }).getAddRequestEmailSettings();
+    }
+
+    function saveAddRequestEmailSettings() {
+      const status = document.getElementById('add-request-email-status');
+      const emails = Array.from(document.querySelectorAll('input[name="add-request-email-admin"]:checked')).map(i => i.value);
+      google.script.run.withSuccessHandler(() => {
+        status.className = 'text-xs font-medium text-green-600';
+        status.textContent = 'Saved. Admins see the change the next time they open the app.';
+      }).withFailureHandler(err => {
+        status.className = 'text-xs font-medium text-ops-red';
+        status.textContent = String(err.message || err);
+      }).setAddRequestEmailAdmins(emails);
     }
 
     function toggleEarnSubInput(val) {
