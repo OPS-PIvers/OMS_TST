@@ -15,12 +15,12 @@ exports.run = function ({ test, assert }) {
 
   test('everyone starts on First Last', () => {
     const env = envFor(USERS.omsAdmin);
-    assert.deepEqual(env.run('getInitialData').preferences, { nameOrder: 'first', emailOnAddRequest: false });
+    assert.deepEqual(env.run('getInitialData').preferences, { nameOrder: 'first' });
   });
 
   test('an admin can switch to Last, First and it comes back on the next load', () => {
     const env = envFor(USERS.omsAdmin);
-    assert.deepEqual(env.run('saveMyPreferences', { nameOrder: 'last' }), { nameOrder: 'last', emailOnAddRequest: false });
+    assert.deepEqual(env.run('saveMyPreferences', { nameOrder: 'last' }), { nameOrder: 'last' });
     assert.equal(env.run('getInitialData').preferences.nameOrder, 'last');
   });
 
@@ -62,19 +62,5 @@ exports.run = function ({ test, assert }) {
   test('a damaged stored value falls back to the default', () => {
     const env = envFor(USERS.omsAdmin, { ['PREFS_' + USERS.omsAdmin]: '{not json' });
     assert.equal(env.run('getInitialData').preferences.nameOrder, 'first');
-  });
-
-  test('the Add Request email box is off until an admin turns it on, and only for them', () => {
-    const oms = envFor(USERS.omsAdmin);
-    assert.equal(oms.run('getInitialData').preferences.emailOnAddRequest, false);
-    oms.run('saveMyPreferences', { emailOnAddRequest: true });
-    assert.equal(oms.run('getInitialData').preferences.emailOnAddRequest, true);
-    assert.equal(oms.run('getInitialData').preferences.nameOrder, 'first', 'name order untouched');
-    // Another admin keeps the default.
-    const other = envFor(USERS.ohsAdmin, oms.properties);
-    assert.equal(other.run('getInitialData').preferences.emailOnAddRequest, false);
-    oms.run('saveMyPreferences', { emailOnAddRequest: false });
-    assert.equal(oms.run('getInitialData').preferences.emailOnAddRequest, false);
-    assert.rejected(oms.attempt('saveMyPreferences', { emailOnAddRequest: 'yes' }), /true or false/);
   });
 };

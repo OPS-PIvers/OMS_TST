@@ -113,6 +113,8 @@ function getInitialData() {
     preferences: userPreferences_(ctx.email),
     // Off for building admins until a Super Admin turns it on; never for teachers.
     declineTracking: canTrackDeclines_(ctx),
+    // Add TST Requests emails the staff member: off until a Super Admin turns it on for this admin.
+    addRequestEmails: addRequestEmailsOn_(ctx),
     // Same rule as getStaffDirectoryData: admins get the building's balances, a
     // teacher gets their own row plus a name/email roster, and anyone who isn't in
     // the directory gets nothing (the client shows them Access Denied).
@@ -181,7 +183,7 @@ function getViewAsData(targetEmail, building) {
  * what is stored or what goes out in email.
  */
 const USER_PREFS_PREFIX_ = 'PREFS_';
-const USER_PREF_DEFAULTS_ = { nameOrder: 'first', emailOnAddRequest: false };
+const USER_PREF_DEFAULTS_ = { nameOrder: 'first' };
 const NAME_ORDERS_ = ['first', 'last'];
 
 function userPreferences_(email) {
@@ -193,7 +195,6 @@ function userPreferences_(email) {
   try {
     const stored = JSON.parse(raw);
     if (stored && NAME_ORDERS_.includes(stored.nameOrder)) prefs.nameOrder = stored.nameOrder;
-    if (stored && typeof stored.emailOnAddRequest === 'boolean') prefs.emailOnAddRequest = stored.emailOnAddRequest;
   } catch (e) {
     // A damaged entry just means the defaults.
   }
@@ -214,11 +215,6 @@ function saveMyPreferences(prefs) {
   if (incoming.nameOrder !== undefined) {
     if (!NAME_ORDERS_.includes(incoming.nameOrder)) throw new Error('Unknown name order.');
     current.nameOrder = incoming.nameOrder;
-  }
-  // Add TST Requests' "Email each staff member" box: each admin's own last choice.
-  if (incoming.emailOnAddRequest !== undefined) {
-    if (typeof incoming.emailOnAddRequest !== 'boolean') throw new Error('emailOnAddRequest must be true or false.');
-    current.emailOnAddRequest = incoming.emailOnAddRequest;
   }
   PropertiesService.getScriptProperties().setProperty(
     USER_PREFS_PREFIX_ + ctx.email.toString().trim().toLowerCase(), JSON.stringify(current));
@@ -2982,11 +2978,12 @@ function adminSubmitRequest(data) {
 
 /**
  * Batch Process: Handles a queue of mixed requests (Add TST Requests).
- * options.notify emails each staff member one summary of what was added for them,
- * through the queue, so it goes out as the building's admin. A request that was
- * not added (a duplicate, or one that failed) is left out of the email.
+ * For an admin a Super Admin has turned Add Request emails on for, each staff
+ * member gets one summary of what was added for them, through the queue, so it
+ * goes out as the building's admin. A request that was not added (a duplicate, or
+ * one that failed) is left out of the email.
  */
-function processBatch(queue, options) {
+function processBatch(queue) {
   if (!Array.isArray(queue) || queue.length === 0) return;
 
   // Admin only. Authorize every target up front so one out-of-building person
@@ -3011,7 +3008,7 @@ function processBatch(queue, options) {
     }
   });
 
-  if (options && options.notify && added.length) {
+  if (added.length && addRequestEmailsOn_(ctx)) {
     try {
       sendAddedRequestEmails_(ctx, added);
     } catch (e) {
@@ -3021,6 +3018,76 @@ function processBatch(queue, options) {
   }
 
   return true;
+}
+
+// Which admins' Add TST Requests email the staff member. Off by default for
+// everyone, Super Admins included; a Super Admin turns it on per admin in Settings
+// (ADD_REQUEST_EMAIL_ADMINS in Script Properties, a JSON list of lowercased emails).
+// The server decides, so the client cannot switch it on for itself.
+const ADD_REQUEST_EMAIL_PROP_ = 'ADD_REQUEST_EMAIL_ADMINS';
+
+function addRequestEmailAdmins_() {
+  const raw = PropertiesService.getScriptProperties().getProperty(ADD_REQUEST_EMAIL_PROP_);
+  if (!raw) return [];
+  try {
+    const list = JSON.parse(raw);
+    return Array.isArray(list)
+      ? list.map(e => (e || '').toString().trim().toLowerCase()).filter(Boolean)
+      : [];
+  } catch (e) {
+    return []; // A damaged value means off for everyone.
+  }
+}
+
+function addRequestEmailsOn_(ctx) {
+  if (!ctx || !isAdmin_(ctx)) return false;
+  return addRequestEmailAdmins_().includes((ctx.email || '').toString().trim().toLowerCase());
+}
+
+/** Super Admin only. Every admin and Super Admin, with whether Add Request emails are on for them. */
+function getAddRequestEmailSettings() {
+  const ctx = getUserContext();
+  if (!ctx.isSuperAdmin) throw new Error('Unauthorized: Super Admin access required.');
+  const enabled = addRequestEmailAdmins_();
+  const sheet = getStaffSheet_();
+  const idx = getStaffIndices_(sheet);
+  const all = sheet.getDataRange().getValues();
+  all.shift();
+  return all
+    .filter(r => ['Admin', 'Super Admin'].includes((r[idx.role] || '').toString().trim()) && r[idx.email])
+    .map(r => {
+      const email = r[idx.email].toString().trim();
+      return {
+        name: (r[idx.name] || '').toString(),
+        email: email,
+        building: (r[idx.building] || '').toString(),
+        enabled: enabled.includes(email.toLowerCase())
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Super Admin only. Replaces the list of admins whose Add TST Requests email staff. */
+function setAddRequestEmailAdmins(emails) {
+  const ctx = getUserContext();
+  if (!ctx.isSuperAdmin) throw new Error('Unauthorized: Super Admin access required.');
+  if (!Array.isArray(emails)) throw new Error('A list of admins is required.');
+
+  const sheet = getStaffSheet_();
+  const idx = getStaffIndices_(sheet);
+  const all = sheet.getDataRange().getValues();
+  const list = [];
+  emails.forEach(e => {
+    const email = (e || '').toString().trim().toLowerCase();
+    if (!email || list.includes(email)) return;
+    const i = findStaffRowByEmail_(all, idx.email, email);
+    if (i === -1 || !['Admin', 'Super Admin'].includes((all[i][idx.role] || '').toString().trim())) {
+      throw new Error(e + ' is not an admin in the Staff Directory.');
+    }
+    list.push(email);
+  });
+  PropertiesService.getScriptProperties().setProperty(ADD_REQUEST_EMAIL_PROP_, JSON.stringify(list));
+  return list;
 }
 
 /**

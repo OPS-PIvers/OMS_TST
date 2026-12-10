@@ -1,13 +1,20 @@
 /**
- * Add TST Requests (Batch) can email each staff member what was added for them
- * (the "Email each staff member" box). One email per person, queued so it goes
- * out as the building's admin, and never carrying the admin's note.
+ * Add TST Requests (Batch) emails each staff member what was added for them, but
+ * only for an admin a Super Admin has turned it on for in Settings (off by
+ * default). One email per person, queued so it goes out as the building's admin,
+ * and never carrying the admin's note.
  */
 
 const { createEnv } = require('./apps_script_env');
 const { USERS, sheets } = require('./fixtures');
 
-const envFor = (email) => createEnv({ activeUser: email, sheets: sheets() });
+const envFor = (email, properties) => createEnv({ activeUser: email, sheets: sheets(), properties });
+// An OMS admin whose Add Request emails a Super Admin has turned on.
+const enabledEnv = () => {
+  const sup = envFor(USERS.superAdmin);
+  sup.run('setAddRequestEmailAdmins', [USERS.omsAdmin]);
+  return envFor(USERS.omsAdmin, sup.properties);
+};
 
 const earnedItem = (extra) => ({
   type: 'earned',
@@ -37,9 +44,9 @@ exports.name = 'Add Request emails';
 
 exports.run = function ({ test, assert }) {
 
-  test('with notify, the staff member is emailed what was added', () => {
-    const env = envFor(USERS.omsAdmin);
-    env.run('processBatch', [earnedItem({ notes: 'private admin note' })], { notify: true });
+  test('when turned on, the staff member is emailed what was added', () => {
+    const env = enabledEnv();
+    env.run('processBatch', [earnedItem({ notes: 'private admin note' })]);
     const mail = queued(env);
     assert.equal(mail.length, 1);
     assert.equal(mail[0].recipient, USERS.omsTeacher2);
@@ -50,8 +57,8 @@ exports.run = function ({ test, assert }) {
   });
 
   test('several requests for one person make one email', () => {
-    const env = envFor(USERS.omsAdmin);
-    env.run('processBatch', [earnedItem(), earnedItem({ period: 'Period 4 - 10:44 - 11:31' }), usedItem()], { notify: true });
+    const env = enabledEnv();
+    env.run('processBatch', [earnedItem(), earnedItem({ period: 'Period 4 - 10:44 - 11:31' }), usedItem()]);
     const mail = queued(env);
     assert.equal(mail.length, 1);
     assert.ok(/3 TST requests/.test(mail[0].body));
@@ -59,16 +66,39 @@ exports.run = function ({ test, assert }) {
   });
 
   test('a duplicate that was not added is not emailed about', () => {
-    const env = envFor(USERS.omsAdmin);
+    const env = enabledEnv();
     // Ted already has Period 3 on 2025-09-15 pending in the fixtures.
-    env.run('processBatch', [earnedItem({ date: '2025-09-15', period: 'Period 3 - 9:52 - 10:39' })], { notify: true });
+    env.run('processBatch', [earnedItem({ date: '2025-09-15', period: 'Period 3 - 9:52 - 10:39' })]);
     assert.equal(queued(env).length, 0);
   });
 
-  test('without notify nothing is emailed', () => {
+  test('off by default: nothing is emailed, and the client cannot turn it on', () => {
     const env = envFor(USERS.omsAdmin);
-    env.run('processBatch', [earnedItem(), usedItem()]);
-    env.run('processBatch', [earnedItem({ date: '2025-10-22' })], { notify: false });
+    assert.equal(env.run('getInitialData').addRequestEmails, false);
+    env.run('processBatch', [earnedItem(), usedItem()], { notify: true });
     assert.equal(queued(env).length, 0);
+  });
+
+  test('turned on for one admin only', () => {
+    const sup = envFor(USERS.superAdmin);
+    sup.run('setAddRequestEmailAdmins', [USERS.omsAdmin]);
+    assert.equal(envFor(USERS.omsAdmin, sup.properties).run('getInitialData').addRequestEmails, true);
+    const ohs = envFor(USERS.ohsAdmin, sup.properties);
+    assert.equal(ohs.run('getInitialData').addRequestEmails, false);
+    assert.equal(sup.run('getInitialData').addRequestEmails, false, 'Super Admins are off too until listed');
+  });
+
+  test('only a Super Admin can read or change the setting, and only for admins', () => {
+    [USERS.omsAdmin, USERS.omsTeacher].forEach(email => {
+      const env = envFor(email);
+      assert.rejected(env.attempt('getAddRequestEmailSettings'), /Super Admin/);
+      assert.rejected(env.attempt('setAddRequestEmailAdmins', [email]), /Super Admin/);
+    });
+    const sup = envFor(USERS.superAdmin);
+    assert.rejected(sup.attempt('setAddRequestEmailAdmins', [USERS.omsTeacher]), /not an admin/);
+    sup.run('setAddRequestEmailAdmins', [USERS.ohsAdmin.toUpperCase()]);
+    const row = sup.run('getAddRequestEmailSettings').find(a => a.email.toLowerCase() === USERS.ohsAdmin);
+    assert.equal(row.enabled, true);
+    assert.ok(sup.run('getAddRequestEmailSettings').every(a => a.email.toLowerCase() === USERS.ohsAdmin || !a.enabled));
   });
 };
